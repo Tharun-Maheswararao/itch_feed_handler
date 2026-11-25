@@ -1025,8 +1025,12 @@ previous commit on a push) and head are built and counted in one job, on the
 same runner image and compiler, so a compiler update on the runners cannot
 show up as a regression. Only the replay after a 1 M-message warmup is
 counted (Valgrind client requests with `--instr-at-start=no`), so the book's
-construction and the file mapping do not dilute the result. Today: 2.35 G
-instructions for 7.9 M book messages, about 298 per message.
+construction and the file mapping do not dilute the result. On CI's x86-64
+runner: 2,477,350,899 instructions for 7.9 M book messages, about 314 per
+message, identical for two builds of the same code; the deliberately slowed
+build counts 38.5% more. On arm64 the same replay is 2.35 G (298 per
+message): counts depend on the instruction set and the compiler, which is
+why both builds are counted in one job and only their ratio is gated.
 
 **What it does not catch, and the timing gate that does.** Instructions are
 not time: a change that keeps the count but adds cache misses (a worse

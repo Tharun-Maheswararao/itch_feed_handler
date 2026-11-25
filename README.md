@@ -626,11 +626,11 @@ device.
 **PerfGuard**, the performance gate, runs on every push and pull request
 too: the head and base builds replay the first 10 M messages of the Nasdaq
 day under Cachegrind in the same job, and the head fails if its book replay
-executes more than 1% more instructions (about 298 per book message today).
-Instruction counts are deterministic (two builds of the same code count
-the same 2,350,762,386 instructions), so unlike timings they can gate on a
-shared runner; a deliberately slowed build (`-DFH_INJECT_SLOW_BOOK=ON`, +40%)
-must fail it. A second gate fails any heap allocation after warmup
+executes more than 1% more instructions (about 314 per book message on CI's
+x86-64 runner). Instruction counts are deterministic (two builds of the
+same code count exactly the same 2,477,350,899 instructions), so unlike
+timings they can gate on a shared runner; a deliberately slowed build
+(`-DFH_INJECT_SLOW_BOOK=ON`, +38.5%) must fail it. A second gate fails any heap allocation after warmup
 (`perfguard run`), and a timing gate compares two commits on a pinned EC2
 core, alternating base and head (benchmark workflow `mode=perfguard`). The input is fetched from Nasdaq's public file and
 checked against a pinned SHA-256, never stored in the repository
