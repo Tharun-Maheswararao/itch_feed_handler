@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "fh/util/huge_buffer.hpp"
+
 namespace fh {
 
 template <class T>
@@ -48,7 +50,7 @@ public:
     uint32_t peak() const noexcept { return peak_; }
 
 private:
-    std::vector<T> nodes_;
+    HugeBuffer<T> nodes_;  // 2 MB pages on Linux: touched at random per message
     std::vector<uint32_t> free_;
     uint32_t top_ = 0;
     uint32_t peak_ = 0;

@@ -274,14 +274,29 @@ Version 1 itself.
    ITCH timestamp and narrowing the latency stamp to fit. x86's 64-byte
    lines change the ratios, not the conclusion; the micro-benchmark stays
    so it can be checked there.
-3. **Store a level handle in the order.** A price-indexed array around the
+3. ~~**Store a level handle in the order.** A price-indexed array around the
    touch (a ring of levels indexed by `price − base`) gives O(1) level lookup
-   and removes the remaining search on every execute, cancel and delete.
-4. **Prefetch the order slot.** The parser knows the reference before the
+   and removes the remaining search on every execute, cancel and delete.~~
+   Done in the Version 2 book: every order node holds its level's handle,
+   and levels near the touch sit in a price-indexed window (section 15).
+4. ~~**Prefetch the order slot.** The parser knows the reference before the
    book does, so it could issue a prefetch into a shared LLC hint, or the
-   book thread could prefetch slot `i+4` while applying slot `i`.
-5. **Huge pages for the mapping** (`MAP_HUGETLB` with a tmpfs copy), and
-   `mlock` so a run never touches the SSD.
+   book thread could prefetch slot `i+4` while applying slot `i`.~~ Done as
+   a two-message lookahead (section 15): the FIFO book from 119.4 to 102.2
+   ns per message on the full day.
+5. **Huge pages.** ~~For the mapping (`MAP_HUGETLB` with a tmpfs copy), and
+   `mlock` so a run never touches the SSD.~~ Where they matter instead: the
+   Version 2 book's tables (order map 128 MB, node pools about 240 MB),
+   which every message touches at random, now live in 2 MB-aligned regions
+   advised `MADV_HUGEPAGE` and touched at construction
+   ([`huge_buffer.hpp`](../include/fh/util/huge_buffer.hpp)), as Version
+   1's order map already did. On Linux with transparent huge pages on
+   request only (`madvise`, Ubuntu's default, so every EC2 run so far), the
+   FIFO book went from 74–81 to 67–69 ns per message on the 10 M-message
+   sample in four alternating rounds, while Version 1's book, unchanged,
+   stayed at 52; with THP `always` both builds already had huge pages and
+   measured the same. The input file is read in order, so huge pages gain it
+   little, and locking 8 GB in memory is not sensible on a 16 GB host.
 6. ~~**Kernel-bypass input** (AF_XDP / DPDK) and a MoldUDP64 gap-fill path, to
    turn this replay tool into a live feed handler.~~ Done in Version 2
    (section 17): MoldUDP64 on two lines with gap recovery, and AF_XDP and

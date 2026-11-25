@@ -13,6 +13,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "fh/util/huge_buffer.hpp"
+
 namespace fh {
 
 class FixedHashMap {
@@ -118,7 +120,7 @@ private:
         return static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ull) >> shift_);
     }
 
-    std::vector<Slot> slots_;
+    HugeBuffer<Slot> slots_;  // 2 MB pages on Linux: probed at random per message
     std::size_t mask_, limit_;
     int shift_ = 0;
     std::size_t size_ = 0;
