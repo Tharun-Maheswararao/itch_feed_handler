@@ -631,7 +631,8 @@ Instruction counts are deterministic (two builds of the same code count
 the same 2,350,762,386 instructions), so unlike timings they can gate on a
 shared runner; a deliberately slowed build (`-DFH_INJECT_SLOW_BOOK=ON`, +40%)
 must fail it. A second gate fails any heap allocation after warmup
-(`perfguard run`). The input is fetched from Nasdaq's public file and
+(`perfguard run`), and a timing gate compares two commits on a pinned EC2
+core, alternating base and head (benchmark workflow `mode=perfguard`). The input is fetched from Nasdaq's public file and
 checked against a pinned SHA-256, never stored in the repository
 ([`bench/perfguard_slice.sh`](bench/perfguard_slice.sh),
 [DESIGN.md section 18](docs/DESIGN.md#18-perfguard-performance-gates-in-ci)).

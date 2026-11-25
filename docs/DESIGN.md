@@ -1017,9 +1017,27 @@ counted (Valgrind client requests with `--instr-at-start=no`), so the book's
 construction and the file mapping do not dilute the result. Today: 2.35 G
 instructions for 7.9 M book messages, about 298 per message.
 
-**What it does not catch.** Instructions are not time: a change that keeps
-the count but adds cache misses (a worse memory layout, say) passes. A
-timing gate on pinned EC2 hardware would catch that; it is deferred, since
-it needs a dedicated host per run and adds nothing a reviewer cannot already
-see in the benchmark workflow.
+**What it does not catch, and the timing gate that does.** Instructions are
+not time: a change that keeps the count but adds cache misses (a worse
+memory layout, say) passes it. The timing gate catches that, on a pinned
+EC2 host, so it runs on demand (benchmark workflow `mode=perfguard`, about
+10 minutes, a few cents) rather than on every push
+([`bench/perfguard_timing.sh`](../bench/perfguard_timing.sh),
+[`perfguard_compare.py`](../scripts/perfguard_compare.py)):
+
+* base and head are built on the same host and timed on one pinned core
+  with `perfguard run`, in alternating rounds (base, head, head, base, ...),
+  so drift in the machine lands on both;
+* a metric regresses only if head's median is worse by more than its
+  threshold **and** at least 90% of head's runs are slower than base's
+  median, so one unlucky run cannot fail the gate: untimed time per book
+  message and p50 at 3%, p99 at 10%, p99.9 at 20% (looser where runs vary
+  more); p99.99 and max are reported, not gated;
+* `self_test` also runs head against a deliberately slowed head, which must
+  fail.
+
+Checked on Linux: the same build on both sides passes (every metric within
+4%); the slowed build fails on time per message (+24.5%, every head run
+slower than base's median). That machine's clock steps every 41.67 ns, so
+its p50 could not move; EC2's x86 counter has nanosecond resolution.
 

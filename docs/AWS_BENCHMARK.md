@@ -95,6 +95,21 @@ golden check.
 run** including the 40 GB disk. GitHub-hosted minutes for the small start,
 stop and PR jobs are free on public repos.
 
+### PerfGuard timing gate: `mode=perfguard`
+
+Builds the two commits of `perfguard_range` (default `HEAD~1..HEAD`) on one
+instance, fetches the 10 M-message input from Nasdaq (only its first few
+hundred MB), and times both builds on one pinned core in alternating
+rounds; the run fails if head regressed ([DESIGN.md section
+18](DESIGN.md#18-perfguard-performance-gates-in-ci)). `self_test` also
+proves it fails on a deliberately slowed head. About 10 minutes on a
+`c7i.2xlarge`, a few cents; the report is in the run summary and the
+`linux-perfguard-<run id>` artifact, no PR.
+
+```bash
+gh workflow run benchmark.yml --repo Tharun-Maheswararao/itch_feed_handler -f mode=perfguard -f perfguard_range=v2.0..main -f self_test=true
+```
+
 ### Version 2 modes: `net` (one host) and `net2` (two hosts)
 
 `mode=net` runs [`bench/net_benchmark.sh`](../bench/net_benchmark.sh) on one

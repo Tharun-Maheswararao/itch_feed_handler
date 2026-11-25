@@ -23,10 +23,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "benchmark = Stage A run + PR; matrix = Stage B queue matrix + PR; diagnose = overhead experiments (artifact only); publish = v1.1 publisher on/off (artifact only); net = Version 2 on one host + PR; net2 = Version 2 across two hosts + PR"
+        description: "benchmark = Stage A run + PR; matrix = Stage B queue matrix + PR; diagnose = overhead experiments (artifact only); publish = v1.1 publisher on/off (artifact only); net = Version 2 on one host + PR; net2 = Version 2 across two hosts + PR; perfguard = PerfGuard timing gate on perfguard_range"
         type: choice
         default: benchmark
-        options: [benchmark, matrix, diagnose, publish, net, net2]
+        options: [benchmark, matrix, diagnose, publish, net, net2, perfguard]
       instance_type:
         description: EC2 instance type (needs >= 16 GB RAM so the day fits in page cache)
         type: choice
@@ -47,6 +47,13 @@ on:
       matrix_caps:
         description: "matrix: capacities"
         default: "1024 65536 1048576"
+      perfguard_range:
+        description: "perfguard: BASE..HEAD to compare (commits, branches or tags)"
+        default: "HEAD~1..HEAD"
+      self_test:
+        description: "perfguard: also prove the gate fails on a deliberately slowed head"
+        type: boolean
+        default: false
       matrix_scope:
         description: "matrix: full = also per-queue golden check, stress, x86 bug test; lean = matrix (+ perf c2c on metal) only"
         type: choice
@@ -151,6 +158,7 @@ jobs:
           cmake --version | head -1
 
       - name: Download the Nasdaq ITCH day (3.5 GB)
+        if: ${{ inputs.mode != 'perfguard' }}
         run: |
           mkdir -p data
           curl -fSL --retry 5 --retry-delay 10 -o data/12302019.NASDAQ_ITCH50.gz \
@@ -254,6 +262,46 @@ jobs:
         with:
           name: linux-net-${{ github.run_id }}
           path: results/v2/net
+          retention-days: 30
+
+      - name: PerfGuard timing gate (base vs head, pinned, alternated)
+        if: ${{ inputs.mode == 'perfguard' }}
+        env:
+          RANGE: ${{ inputs.perfguard_range }}
+          SELF_TEST: ${{ inputs.self_test }}
+          OUT: results/perfguard/${{ inputs.instance_type }}
+        run: |
+          git fetch -q --unshallow 2>/dev/null || git fetch -q
+          base=$(git rev-parse "${RANGE%%..*}^{commit}") head=$(git rev-parse "${RANGE##*..}^{commit}")
+          echo "base $base, head $head"
+          opts="-DCMAKE_BUILD_TYPE=Release -DFH_NATIVE=ON -DFH_BUILD_TESTS=OFF -DFH_WITH_BOOST=OFF"
+          for side in base head; do
+            git worktree add -q "../pg_$side" "$([ $side = base ] && echo "$base" || echo "$head")"
+            cmake -S "../pg_$side" -B "../pg_$side/build" $opts > /dev/null
+            cmake --build "../pg_$side/build" -j"$(nproc)" --target perfguard > /dev/null
+          done
+          bench/perfguard_slice.sh perfguard_10M.itch ../pg_head/build/perfguard
+          status=0
+          bench/perfguard_timing.sh ../pg_base/build/perfguard ../pg_head/build/perfguard perfguard_10M.itch "$OUT" \
+            || status=$?
+          { echo "base \`$base\`, head \`$head\`"; echo; cat "$OUT/SUMMARY.md"; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SELF_TEST" = true ]; then
+            cmake -S "../pg_head" -B ../pg_slow $opts -DFH_INJECT_SLOW_BOOK=ON > /dev/null 2>&1
+            cmake --build ../pg_slow -j"$(nproc)" --target perfguard > /dev/null
+            set +e
+            ROUNDS=2 bench/perfguard_timing.sh ../pg_head/build/perfguard ../pg_slow/perfguard perfguard_10M.itch "$OUT/self_test"
+            st=$?
+            set -e
+            { echo; echo "### Self-test: head against a deliberately slowed head (must fail)"; echo; cat "$OUT/self_test/SUMMARY.md"; } >> "$GITHUB_STEP_SUMMARY"
+            if [ "$st" -ne 1 ]; then echo "::error::the timing gate did not catch FH_INJECT_SLOW_BOOK"; exit 1; fi
+          fi
+          exit $status
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ inputs.mode == 'perfguard' && always() }}
+        with:
+          name: linux-perfguard-${{ github.run_id }}
+          path: results/perfguard
           retention-days: 30
 
       - name: Publisher overhead, off vs on (pinned)
