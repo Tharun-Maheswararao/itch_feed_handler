@@ -83,7 +83,15 @@ XdpRx::XdpRx(const XdpRxConfig& c) : impl_(std::make_unique<Impl>()) {
         I.prog = nullptr;
         fail("open " + I.cfg.bpf_object, static_cast<int>(e));
     }
-    if (int e = xdp_program__attach(I.prog, I.ifindex, I.mode, 0)) fail("attach to " + c.ifname, e);
+    // Native (driver) XDP if asked for; a driver that refuses it (an MTU or
+    // queue limit, say) falls back to generic XDP, and the name says so.
+    std::string native_note;
+    if (int e = xdp_program__attach(I.prog, I.ifindex, I.mode, 0)) {
+        if (I.mode != XDP_MODE_NATIVE) fail("attach to " + c.ifname, e);
+        native_note = std::string(", native refused: ") + std::strerror(e < 0 ? -e : e);
+        I.mode = XDP_MODE_SKB;
+        if (int e2 = xdp_program__attach(I.prog, I.ifindex, I.mode, 0)) fail("attach to " + c.ifname, e2);
+    }
     bpf_object* obj = xdp_program__bpf_obj(I.prog);
     const int ports_fd = bpf_object__find_map_fd_by_name(obj, "feed_ports");
     const int xsks_fd = bpf_object__find_map_fd_by_name(obj, "xsks_map");
@@ -114,7 +122,7 @@ XdpRx::XdpRx(const XdpRxConfig& c) : impl_(std::make_unique<Impl>()) {
     scfg.rx_size = c.ring;
     scfg.tx_size = 0;
     scfg.libxdp_flags = XSK_LIBXDP_FLAGS__INHIBIT_PROG_LOAD;
-    scfg.xdp_flags = c.native ? XDP_FLAGS_DRV_MODE : XDP_FLAGS_SKB_MODE;
+    scfg.xdp_flags = I.mode == XDP_MODE_NATIVE ? XDP_FLAGS_DRV_MODE : XDP_FLAGS_SKB_MODE;
     int err = -1;
     if (c.zero_copy) {
         scfg.bind_flags = XDP_ZEROCOPY | XDP_USE_NEED_WAKEUP;
@@ -146,7 +154,8 @@ XdpRx::XdpRx(const XdpRxConfig& c) : impl_(std::make_unique<Impl>()) {
     }
 
     I.name = std::string("AF_XDP (") + (I.zero_copy ? "zero-copy" : "copy mode") + ", " +
-             (c.native ? "native" : "generic") + " XDP on " + c.ifname + " queue " + std::to_string(c.queue) + ")";
+             (I.mode == XDP_MODE_NATIVE ? "native" : "generic") + " XDP on " + c.ifname + " queue " +
+             std::to_string(c.queue) + native_note + ")";
 }
 
 XdpRx::~XdpRx() = default;

@@ -153,7 +153,10 @@ so the lines are unicast to two ports on the receiver
 ([`bench/net_two_host.sh`](../bench/net_two_host.sh)). The same run plan as
 `net`; AF_XDP is attempted on the ENA interface (the script sets it to one
 channel so every feed packet reaches the one queue the socket binds, and
-restores it) and skipped, not failed, if the NIC refuses. A PR adds
+lowers the MTU to 3498, which native XDP on ENA requires; both are restored
+afterwards) and skipped, not failed, if the NIC refuses. The receiver asks
+for native-mode, zero-copy AF_XDP and falls back to generic and copy mode
+where the driver refuses; every result names the mode that ran. A PR adds
 `results/v2/net2/<instance>/`. About 60 minutes; two `c7i.2xlarge` cost
 under $1, two `c7i.metal-24xl` about $9.
 

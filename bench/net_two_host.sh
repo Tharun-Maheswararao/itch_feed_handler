@@ -115,20 +115,29 @@ sysctl -qw net.core.rmem_max=67108864 2>/dev/null || true
 
 # AF_XDP binds one receive queue, so every feed packet must land on it: one
 # channel. ENA resets the device for this, so it is done once, and undone.
-XDP_OK=0 CHANNELS=""
+XDP_OK=0 CHANNELS="" MTU=""
 if [[ " $TRANSPORTS " == *" xdp "* ]]; then
   # `|| true`: with pipefail a missing ethtool, or a NIC that has no channel
   # settings, would otherwise end the script here, and the publisher would
   # wait for a receiver that never comes.
   CHANNELS=$(ethtool -l "$IFACE" 2>/dev/null | awk '/Current hardware settings/ {f = 1} f && /Combined/ {print $2; exit}') || true
   if [ -n "$CHANNELS" ] && ethtool -L "$IFACE" combined 1 2>>"$OUT/logs/setup.txt"; then
+    # Native XDP (and with it zero-copy) on ENA needs an MTU of at most 3498;
+    # EC2 defaults to 9001. The feed's packets are 1,420 bytes.
+    MTU=$(cat "/sys/class/net/$IFACE/mtu")
+    if [ "$MTU" -gt 3498 ]; then ip link set dev "$IFACE" mtu 3498 2>>"$OUT/logs/setup.txt" || true; fi
+    echo "XDP: one channel, MTU $(cat "/sys/class/net/$IFACE/mtu") (was $MTU)" >> "$OUT/logs/setup.txt"
     sleep 5
     XDP_OK=1
   else
     echo "AF_XDP skipped: cannot set $IFACE to one channel" | tee -a "$OUT/logs/setup.txt"
   fi
 fi
-restore() { [ "$XDP_OK" = 1 ] && [ -n "$CHANNELS" ] && ethtool -L "$IFACE" combined "$CHANNELS" || true; }
+restore() {
+  [ "$XDP_OK" = 1 ] || return 0
+  [ -n "$CHANNELS" ] && ethtool -L "$IFACE" combined "$CHANNELS" || true
+  [ -n "$MTU" ] && ip link set dev "$IFACE" mtu "$MTU" || true
+}
 trap restore EXIT
 
 # DPDK: find the second interface by its MAC, give it to vfio-pci.
@@ -171,7 +180,9 @@ for entry in "${PLAN[@]}"; do
       sleep 1
       continue
     fi
-    lines=(--transport xdp --xdp-if "$IFACE" --xdp-zero-copy --line-a 0.0.0.0:31001 --line-b 0.0.0.0:31002)
+    # Native and zero-copy if the driver allows; the receiver falls back to
+    # generic and copy mode, and its report says which ran.
+    lines=(--transport xdp --xdp-if "$IFACE" --xdp-native --xdp-zero-copy --line-a 0.0.0.0:31001 --line-b 0.0.0.0:31002)
   fi
   if [ "$transport" = dpdk ]; then
     if [ "$DPDK_OK" != 1 ]; then

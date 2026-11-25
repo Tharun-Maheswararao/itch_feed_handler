@@ -978,8 +978,11 @@ receive stamping, so the rows are software and poll stamps. Zero-copy
 AF_XDP was refused by this ENA driver and the run fell back to copy mode;
 the receiver's interface was set from 8 queues to 1 for the run so that
 every feed packet reached the one queue the socket binds, and restored
-afterwards. Native-mode and zero-copy AF_XDP on a NIC that supports them,
-and DPDK on a second interface, are the obvious next measurements.
+afterwards. That run used generic XDP, where zero-copy cannot work at all;
+the two-host script now asks for native-mode, zero-copy AF_XDP (lowering
+the MTU to the 3498 ENA's native XDP allows) and falls back step by step,
+naming the mode that ran, and `mode=net2-dpdk` runs DPDK on a second
+interface. Neither has run on EC2 yet.
 
 Every run passed against the golden file, including both loss runs (all
 251 checkpoints with queue order) and both full-speed runs (recovered by
