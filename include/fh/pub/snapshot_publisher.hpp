@@ -27,6 +27,7 @@ struct PublisherConfig {
     std::chrono::milliseconds interval{100};    // how often the snapshot is read
     std::chrono::milliseconds heartbeat{1000};  // resend an unchanged book this often
     int send_hwm = 1000;                        // messages queued per subscriber; beyond it, drop
+    int cpu = -1;                               // pin the publisher thread to this CPU (-1 = don't)
 };
 
 struct PublisherStats {

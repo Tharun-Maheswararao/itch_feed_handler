@@ -658,9 +658,14 @@ cannot separate them:
    thread's core (CPUs 5 and 6), where it competes for the same execution
    units and L1/L2 caches. This is the more likely cause.
 
-The experiment that separates them, if it matters: the same run with
-`--view AAPL --no-draw` (snapshot written, no publisher) and with the
-publisher pinned to core 3. For a production setup the rule is the same as
+The experiment that separates them is now part of
+[`bench/publish_overhead.sh`](../bench/publish_overhead.sh) (benchmark
+workflow `mode=publish`): at the paced rate it alternates four setups, off,
+snapshot only (`--view AAPL --no-draw`: the snapshot is written, no
+publisher), on, and on with the publisher (`--publish-cpu`) and the
+subscriber pinned to the one physical core the pipeline does not use. If
+"pinned away" matches "off", the cost was thread placement; if "snapshot
+only" matches "on", it was the snapshot writes. Not yet run on EC2. For a production setup the rule is the same as
 for any helper thread: give it its own physical core, away from the hot
 path's siblings.
 

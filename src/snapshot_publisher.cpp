@@ -10,6 +10,7 @@
 #include <zmq.hpp>
 
 #include "book_snapshot.pb.h"
+#include "fh/util/platform.hpp"
 
 namespace fh {
 
@@ -92,6 +93,7 @@ struct SnapshotPublisher::Impl {
     // The socket is created, used and closed on this thread only (ZeroMQ
     // sockets are not thread safe). Bind errors go back to the constructor.
     void run(std::promise<std::string>& ready) {
+        if (cfg.cpu >= 0) pin_current_thread(cfg.cpu);
         zmq::socket_t sock(ctx, zmq::socket_type::pub);
         try {
             sock.set(zmq::sockopt::sndhwm, cfg.send_hwm);

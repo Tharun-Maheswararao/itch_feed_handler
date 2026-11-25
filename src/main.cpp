@@ -10,7 +10,8 @@
 //                            [--queue spsc|spsc_unaligned|mutex|rigtorp|boost] [--capacity 1024|16384|65536|1048576]
 //                            [--placement LABEL]  recorded in the CSV (e.g. same-core, cross-core)
 //                            [--view SYMBOL [--view-interval-ms 1000] [--record FILE] [--no-draw]]
-//                            [--publish tcp://*:5556 [--publish-symbol AAPL] [--publish-interval-ms 100]]
+//                            [--publish tcp://*:5556 [--publish-symbol AAPL] [--publish-interval-ms 100]
+//                             [--publish-cpu N]]
 //                                                 needs a -DFH_ENABLE_PUBLISH=ON build; the symbol
 //                                                 defaults to --view's, else AAPL
 //   feed_handler single FILE [--book fast|golden] [--cpu N] [--timed] [--until T]
@@ -330,6 +331,7 @@ int bench_with(const Args& a, Book* /*tag*/) {
         PublisherConfig pc;
         if (a.get("publish") != "1") pc.endpoint = a.get("publish");  // bare --publish: the default
         pc.interval = std::chrono::milliseconds(static_cast<int>(a.num("publish-interval-ms", 100)));
+        pc.cpu = static_cast<int>(a.num("publish-cpu", -1));
         publisher = std::make_unique<SnapshotPublisher>(snapshot, pc);
         std::printf("publish  %s on %s every %lld ms (ZeroMQ PUB, Protobuf)\n", opt.view_symbol.c_str(),
                     publisher->endpoint().c_str(), static_cast<long long>(pc.interval.count()));
