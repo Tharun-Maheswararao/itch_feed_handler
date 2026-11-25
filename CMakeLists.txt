@@ -99,6 +99,8 @@ endif()
 
 add_executable(golden_hashes tools/golden_hashes.cpp)
 target_link_libraries(golden_hashes PRIVATE fh_core)
+add_executable(shard_bench tools/shard_bench.cpp)
+target_link_libraries(shard_bench PRIVATE fh_core)
 
 # Version 2 network path (Stages C1-C3): MoldUDP64 publisher, kernel-socket
 # receiver, arbitration and recovery. POSIX sockets only, no extra libraries.

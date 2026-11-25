@@ -302,7 +302,21 @@ Version 1 itself.
    (section 17): MoldUDP64 on two lines with gap recovery, and AF_XDP and
    DPDK receive paths, measured on EC2.
 7. **Per-stock sharding** across several book threads (locate mod N), one ring
-   each, once a single book thread is the bottleneck.
+   each, once a single book thread is the bottleneck. Built as a benchmark,
+   [`shard_bench`](../tools/shard_bench.cpp): one parser, N FifoBook threads
+   with the lookahead. A sharded run has no single message order for the
+   per-message digest, so it is checked at the end: every queue, folded
+   stock by stock from the shard that owns it (`order_hash_locate`), equals
+   the golden file's final order-level hash, for every shard count. On the
+   M4, unpinned ([log](../results/v2/shard_m4.txt)): on the 10 M-message
+   sample 1, 2 and 3 shards give 16.6, 27.1 and 31.1 M book messages/s
+   (1.87x at 3); on the full day, where the books are far larger, 13.9,
+   19.0 and 17.7 (1.37x at 2, less at 3 and 4). The shards then compete for
+   the shared cache and memory bandwidth, and macOS cannot keep each one on
+   its own performance core, so the scaling curve that matters needs a
+   pinned Linux host. Not yet in the receiver: its golden check chains
+   every message in one order, so a sharded receiver needs per-shard
+   checkpoints instead.
 
 ---
 

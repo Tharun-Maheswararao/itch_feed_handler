@@ -231,14 +231,19 @@ public:
     // queue order. Equal to GoldenFifoBook::order_hash() iff queues match.
     uint64_t order_hash() const {
         uint64_t h = kOrderHashSeed;
-        for (uint32_t i = 0; i < kMaxLocates; ++i) {
-            const auto loc = static_cast<uint16_t>(i);
-            for (Side s : {Side::Buy, Side::Sell}) {
-                if (!side_book(loc, s).levels) continue;
-                for_each_order(loc, s, true, [&](uint32_t price, uint64_t ref, uint32_t shares) {
-                    h = order_hash_step(h, loc, s, price, ref, shares);
-                });
-            }
+        for (uint32_t i = 0; i < kMaxLocates; ++i) h = order_hash_locate(h, static_cast<uint16_t>(i));
+        return h;
+    }
+
+    // One stock's part of order_hash(), folded into h. Books split by stock
+    // (shards) give the same order_hash() as one book by folding each stock
+    // from the book that owns it, in stock order.
+    uint64_t order_hash_locate(uint64_t h, uint16_t loc) const {
+        for (Side s : {Side::Buy, Side::Sell}) {
+            if (!side_book(loc, s).levels) continue;
+            for_each_order(loc, s, true, [&](uint32_t price, uint64_t ref, uint32_t shares) {
+                h = order_hash_step(h, loc, s, price, ref, shares);
+            });
         }
         return h;
     }

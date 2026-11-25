@@ -1,0 +1,19 @@
+# Per-stock sharding: tools/shard_bench, one parser thread, N FifoBook threads (locate % N), lookahead
+# Apple M4, mains power, unpinned (macOS has no core pinning). Checked: every queue, folded stock by stock
+# from the owning shard, equals the golden file's final order-level hash; every shard's invariants hold.
+
+## 10 M-message sample (data/perfguard_10M.itch)
+shards      seconds     M book/s      vs 1  book msgs per shard      check
+1              0.51        16.99     1.00x  8M                       golden order hash OK, invariants OK
+2              0.32        26.93     1.59x  4M/4M                    golden order hash OK, invariants OK
+3              0.26        33.76     1.99x  2M/3M/2M                 golden order hash OK, invariants OK
+4              0.26        33.52     1.97x  2M/1M/1M/2M              golden order hash OK, invariants OK
+PASS
+
+## Full day (12302019)
+shards      seconds     M book/s      vs 1  book msgs per shard      check
+1             18.95        13.89     1.00x  263M                     golden order hash OK, invariants OK
+2             13.85        19.00     1.37x  127M/135M                golden order hash OK, invariants OK
+3             14.88        17.69     1.27x  77M/91M/94M              golden order hash OK, invariants OK
+4             16.81        15.66     1.13x  67M/63M/59M/72M          golden order hash OK, invariants OK
+PASS
