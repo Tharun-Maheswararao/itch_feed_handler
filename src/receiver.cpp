@@ -189,6 +189,7 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     const uint64_t gap_timeout_ns = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(cfg.recovery.gap_timeout).count());
     uint64_t requested_to = 0, published_expected = 0;
+    uint64_t gap_seen_ns = 0;  // when this thread first saw the current gap (0 = no gap)
     auto request_time = t0;
     if (cfg.ready) cfg.ready->store(true, std::memory_order_release);
     if (cfg.announce_ready) {
@@ -231,12 +232,20 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
                     ++rep.snapshots_discarded;
                 }
             }
-            // Gap timer: give the other line gap_timeout to fill it first.
+            // Gap timer: give the other line gap_timeout to fill it first,
+            // counted from when this thread saw the gap, not from the
+            // packet's arrival stamp. After a stall of this thread the
+            // stamp is old while the other line's copy is still unread in
+            // its socket, and counting from the stamp re-requested at once
+            // what the next poll would have delivered (seen on a loaded CI
+            // runner).
+            if (!arbiter->in_gap()) gap_seen_ns = 0;
+            else if (!gap_seen_ns) gap_seen_ns = realtime_ns();
             if (arbiter->in_gap() && arbiter->has_session()) {
                 const uint64_t e = arbiter->expected();
                 const auto now_steady = clk::now();
                 const bool outstanding = requested_to > e && now_steady - request_time < cfg.recovery_timeout;
-                if (!outstanding && realtime_ns() - arbiter->gap_opened_ns() >= gap_timeout_ns) {
+                if (!outstanding && realtime_ns() - gap_seen_ns >= gap_timeout_ns) {
                     const uint64_t to = arbiter->gap_end();
                     if (rec->request({e, to, arbiter->session()})) {
                         requested_to = to;
