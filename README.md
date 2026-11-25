@@ -402,7 +402,7 @@ results: [DESIGN.md sections 15 and 17](docs/DESIGN.md#17-version-2-the-network-
 | **C1** | MoldUDP64 replay publisher: packets sent straight from the file mapping, lines A and B, fixed-rate or timestamp pacing, heartbeats, **seeded loss injection** (drops per line and on both, bursts, duplicates, reordering, dead line) | ✅ |
 | **C2** | receiver: one busy-polling thread arbitrates both lines (first copy of each sequence wins, duplicates and overlaps dropped, reorder buffer), wire-to-book timestamps with their source on every result | ✅ |
 | **C3** | gap recovery off the hot path: other line, then MoldUDP64 re-request, then **book snapshot** resync; retransmit server with retention, request caps and per-client rate limits; a 10-row loss test matrix with 3 seeds each in CI | ✅ |
-| **C4** | kernel bypass behind the same receive interface: **AF_XDP** (XDP program redirects only the feed's ports) and **DPDK** (functional, time-boxed) | ✅ EC2 tables below, one host and two hosts; DPDK on EC2 hardware is future work |
+| **C4** | kernel bypass behind the same receive interface: **AF_XDP** (XDP program redirects only the feed's ports) and **DPDK** (functional, time-boxed) | ✅ EC2 tables below, one host and two hosts; DPDK on a real NIC: workflow `mode=net2-dpdk`, not yet run |
 
 ```
 itch_publisher ──line A (UDP)──┐                    ┌─ kernel sockets | AF_XDP | DPDK

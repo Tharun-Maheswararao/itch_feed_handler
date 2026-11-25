@@ -15,6 +15,16 @@
 # Environment (must match on both sides): RATE=2000000 RUNS=3 TRANSPORTS="udp xdp"
 # Receiver only: OUT=results/v2/net2/<host>. AF_XDP needs a build with
 # -DFH_ENABLE_XDP=ON; it is skipped if the NIC cannot be set to one queue.
+#
+# TRANSPORTS may include dpdk (build with -DFH_ENABLE_DPDK=ON, and a second
+# network interface on the receiver, which DPDK takes from the kernel):
+#   both sides:     DPDK_MAC=<that interface's MAC address>
+#   publisher only: DPDK_IP=<its private address>; DPDK runs are sent there,
+#                   with a static neighbour entry for the MAC (nothing on the
+#                   receiver answers ARP for an interface DPDK owns)
+# The receiver binds the interface to vfio-pci (no-IOMMU mode, as EC2 has no
+# IOMMU for guests) with 2 GB of huge pages; if any of that fails, the DPDK
+# runs are skipped, not failed.
 set -euo pipefail
 
 ROLE=$1 BUILD=$2
@@ -49,6 +59,14 @@ if [ "$ROLE" = publish ]; then
     fi
   }
   trap stop_prev EXIT
+  if [[ " $TRANSPORTS " == *" dpdk "* ]]; then
+    : "${DPDK_IP:?set DPDK_IP for dpdk runs}" "${DPDK_MAC:?set DPDK_MAC for dpdk runs}"
+    SUDO=""
+    [ "$(id -u)" -ne 0 ] && SUDO=sudo
+    out_if=$(ip -o route get "$DPDK_IP" | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") print $(i + 1)}')
+    $SUDO ip neigh replace "$DPDK_IP" lladdr "$DPDK_MAC" dev "$out_if" nud permanent
+    echo "static neighbour $DPDK_IP -> $DPDK_MAC on $out_if"
+  fi
   wait_ready() {
     local deadline=$((SECONDS + 3600))
     until python3 -c "import socket; socket.create_connection(('$RX_IP', $READY_PORT), 2).close()" 2>/dev/null; do
@@ -66,7 +84,9 @@ if [ "$ROLE" = publish ]; then
     stop_prev
     args=()
     [ "$loss" = 1 ] && args=("${LOSS[@]}")
-    taskset -c "${CORES[1]}" "$BUILD/itch_publisher" "$FILE" --line-a "$RX_IP:31001" --line-b "$RX_IP:31002" \
+    dst=$RX_IP
+    [ "$transport" = dpdk ] && dst=$DPDK_IP
+    taskset -c "${CORES[1]}" "$BUILD/itch_publisher" "$FILE" --line-a "$dst:31001" --line-b "$dst:31002" \
       --rate "$rate" --retransmit-listen 0.0.0.0:31003 --snapshot-listen 0.0.0.0:31004 --linger-ms 900000 \
       ${args[@]+"${args[@]}"} > "publisher_$name.txt" 2>&1 &
     prev=$!
@@ -111,6 +131,35 @@ fi
 restore() { [ "$XDP_OK" = 1 ] && [ -n "$CHANNELS" ] && ethtool -L "$IFACE" combined "$CHANNELS" || true; }
 trap restore EXIT
 
+# DPDK: find the second interface by its MAC, give it to vfio-pci.
+DPDK_OK=0 DPDK_PCI=""
+if [[ " $TRANSPORTS " == *" dpdk "* ]]; then
+  {
+    set +e
+    DPDK_IF=""
+    for _ in $(seq 1 60); do  # an interface attached at launch can take a while to appear
+      for d in /sys/class/net/*; do
+        [ "$(cat "$d/address" 2>/dev/null)" = "${DPDK_MAC:-none}" ] && DPDK_IF=$(basename "$d")
+      done
+      [ -n "$DPDK_IF" ] && break
+      sleep 2
+    done
+    echo "DPDK interface: ${DPDK_IF:-not found} (MAC ${DPDK_MAC:-unset})"
+    if [ -n "$DPDK_IF" ]; then
+      DPDK_PCI=$(basename "$(readlink -f "/sys/class/net/$DPDK_IF/device")")
+      ethtool -i "$DPDK_IF"
+      echo 1024 > /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages
+      grep -E "HugePages_(Total|Free)" /proc/meminfo
+      modprobe vfio-pci && echo 1 > /sys/module/vfio/parameters/enable_unsafe_noiommu_mode
+      ip link set "$DPDK_IF" down
+      dpdk-devbind.py --bind=vfio-pci "$DPDK_PCI" && DPDK_OK=1
+      dpdk-devbind.py --status-dev net
+    fi
+    set -e
+  } >> "$OUT/logs/setup.txt" 2>&1
+  [ "$DPDK_OK" = 1 ] || echo "DPDK skipped: could not bind the second interface (see logs/setup.txt)" | tee -a "$OUT/logs/setup.txt"
+fi
+
 for entry in "${PLAN[@]}"; do
   read -r name transport rate loss qhash <<< "$entry"
   echo "== $name"
@@ -123,6 +172,15 @@ for entry in "${PLAN[@]}"; do
       continue
     fi
     lines=(--transport xdp --xdp-if "$IFACE" --xdp-zero-copy --line-a 0.0.0.0:31001 --line-b 0.0.0.0:31002)
+  fi
+  if [ "$transport" = dpdk ]; then
+    if [ "$DPDK_OK" != 1 ]; then
+      timeout 1800 python3 -c "import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('0.0.0.0', $READY_PORT)); s.listen(1); s.accept()[0].close()"
+      sleep 1
+      continue
+    fi
+    lines=(--transport dpdk --dpdk-eal "-l $RX -a $DPDK_PCI --file-prefix fh --iova-mode=pa"
+           --line-a 0.0.0.0:31001 --line-b 0.0.0.0:31002)
   fi
   extra=()
   [ "$qhash" = 0 ] && extra=(--no-queue-hash)

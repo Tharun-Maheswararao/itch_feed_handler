@@ -95,6 +95,32 @@ golden check.
 run** including the 40 GB disk. GitHub-hosted minutes for the small start,
 stop and PR jobs are free on public repos.
 
+### DPDK on a real NIC: `mode=net2-dpdk`
+
+Like `net2`, but the receiver gets a **second network interface** (an ENI
+in the same subnet and security group, tagged with the run, deleted with the
+instance) and DPDK takes it from the kernel: 2 GB of huge pages, `vfio-pci`
+in no-IOMMU mode (EC2 gives guests no IOMMU), bound with `dpdk-devbind.py`.
+The first interface keeps SSH, the runner and the recovery traffic. The
+publisher sends the feed to the second interface's address, with a static
+neighbour entry for its MAC, since nothing on the receiver answers ARP for
+an interface DPDK owns. If the interface cannot be bound, the DPDK runs are
+skipped, not failed, and `logs/setup.txt` says why. A PR adds
+`results/v2/net2-dpdk/<instance>/`.
+
+**One-time change:** the role may now create, attach and delete network
+interfaces, but only ones tagged with this project
+(`bench/aws/permissions-policy.json`, checked with IAM Access Analyzer: no
+findings). Apply it:
+
+```bash
+ACC=$(aws sts get-caller-identity --query Account --output text); sed -e "s/ACCOUNT_ID/$ACC/g" -e "s/REGION/us-east-1/g" bench/aws/permissions-policy.json > /tmp/perms.json && aws iam put-role-policy --role-name itch-benchmark-github --policy-name itch-benchmark-ec2 --policy-document file:///tmp/perms.json && rm /tmp/perms.json
+```
+
+```bash
+gh workflow run benchmark.yml --repo Tharun-Maheswararao/itch_feed_handler -f mode=net2-dpdk -f instance_type=c7i.2xlarge -f runs=3
+```
+
 ### PerfGuard timing gate: `mode=perfguard`
 
 Builds the two commits of `perfguard_range` (default `HEAD~1..HEAD`) on one

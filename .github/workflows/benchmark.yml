@@ -23,10 +23,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "benchmark = Stage A run + PR; matrix = Stage B queue matrix + PR; diagnose = overhead experiments (artifact only); publish = v1.1 publisher on/off (artifact only); net = Version 2 on one host + PR; net2 = Version 2 across two hosts + PR; perfguard = PerfGuard timing gate on perfguard_range"
+        description: "benchmark = Stage A run + PR; matrix = Stage B queue matrix + PR; diagnose = overhead experiments (artifact only); publish = v1.1 publisher on/off (artifact only); net = Version 2 on one host + PR; net2 = Version 2 across two hosts + PR; net2-dpdk = the same with DPDK on a second network interface + PR; perfguard = PerfGuard timing gate on perfguard_range"
         type: choice
         default: benchmark
-        options: [benchmark, matrix, diagnose, publish, net, net2, perfguard]
+        options: [benchmark, matrix, diagnose, publish, net, net2, net2-dpdk, perfguard]
       instance_type:
         description: EC2 instance type (needs >= 16 GB RAM so the day fits in page cache)
         type: choice
@@ -124,7 +124,7 @@ jobs:
   benchmark:
     name: ${{ inputs.mode }} on ${{ inputs.instance_type }}
     needs: start-runner
-    if: ${{ inputs.mode != 'net2' }}
+    if: ${{ !startsWith(inputs.mode, 'net2') }}
     runs-on: ${{ needs.start-runner.outputs.label }}
     timeout-minutes: 240
     steps:
@@ -361,13 +361,15 @@ jobs:
   start-runner-2:
     name: Start second EC2 runner (receiver)
     needs: start-runner
-    if: ${{ inputs.mode == 'net2' }}
+    if: ${{ startsWith(inputs.mode, 'net2') }}
     runs-on: ubuntu-latest
     outputs:
       label: ${{ steps.start.outputs.label }}
       ec2-instance-id: ${{ steps.start.outputs.ec2-instance-id }}
       publisher-ip: ${{ steps.ips.outputs.publisher }}
       receiver-ip: ${{ steps.ips.outputs.receiver }}
+      dpdk-ip: ${{ steps.eni.outputs.ip }}
+      dpdk-mac: ${{ steps.eni.outputs.mac }}
     steps:
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
@@ -417,8 +419,29 @@ jobs:
           echo "publisher=$pub" >> "$GITHUB_OUTPUT"
           echo "receiver=$rx" >> "$GITHUB_OUTPUT"
 
+      # net2-dpdk: DPDK takes a NIC away from the kernel, so the receiver gets
+      # a second interface for it; the first keeps SSH and the runner. It is
+      # deleted with the instance (and by the stop job's backstop).
+      - name: Second network interface for DPDK
+        id: eni
+        if: ${{ inputs.mode == 'net2-dpdk' }}
+        run: |
+          inst="${{ steps.start.outputs.ec2-instance-id }}"
+          read -r eni ip mac < <(aws ec2 create-network-interface \
+            --subnet-id "${{ secrets.AWS_SUBNET_ID }}" --groups "${{ secrets.AWS_SECURITY_GROUP_ID }}" \
+            --description "itch benchmark DPDK interface, run ${{ github.run_id }}" \
+            --tag-specifications 'ResourceType=network-interface,Tags=[{Key=Project,Value=itch-feed-handler-benchmark},{Key=GitHubRunId,Value=${{ github.run_id }}}]' \
+            --query 'NetworkInterface.[NetworkInterfaceId,PrivateIpAddress,MacAddress]' --output text)
+          att=$(aws ec2 attach-network-interface --network-interface-id "$eni" --instance-id "$inst" \
+            --device-index 1 --query AttachmentId --output text)
+          aws ec2 modify-network-interface-attribute --network-interface-id "$eni" \
+            --attachment "AttachmentId=$att,DeleteOnTermination=true"
+          echo "interface $eni ($ip, $mac) attached to $inst"
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+
   net2-receiver:
-    name: net2 receiver on ${{ inputs.instance_type }}
+    name: ${{ inputs.mode }} receiver on ${{ inputs.instance_type }}
     needs: [start-runner, start-runner-2]
     runs-on: ${{ needs.start-runner-2.outputs.label }}
     timeout-minutes: 180
@@ -430,9 +453,12 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           $SUDO apt-get update -q
           $SUDO apt-get install -y -q build-essential cmake pkg-config python3 iproute2 ethtool libxdp-dev libbpf-dev clang llvm
+          if [ "${{ inputs.mode }}" = net2-dpdk ]; then $SUDO apt-get install -y -q dpdk dpdk-dev libdpdk-dev; fi
       - name: Build
         run: |
-          cmake -S . -B build-net -DCMAKE_BUILD_TYPE=Release -DFH_NATIVE=ON -DFH_BUILD_TESTS=OFF -DFH_ENABLE_XDP=ON
+          dpdk=OFF; [ "${{ inputs.mode }}" = net2-dpdk ] && dpdk=ON
+          cmake -S . -B build-net -DCMAKE_BUILD_TYPE=Release -DFH_NATIVE=ON -DFH_BUILD_TESTS=OFF -DFH_ENABLE_XDP=ON \
+            -DFH_ENABLE_DPDK=$dpdk
           cmake --build build-net -j"$(nproc)" --target itch_receiver
       - name: Receive every run of the plan
         timeout-minutes: 150
@@ -441,20 +467,22 @@ jobs:
           RUNS: ${{ inputs.runs }}
         run: |
           SUDO=$(command -v sudo || true)
-          $SUDO env RATE="$RATE" RUNS="$RUNS" OUT="results/v2/net2/${{ inputs.instance_type }}" \
+          transports="udp xdp"; [ "${{ inputs.mode }}" = net2-dpdk ] && transports=dpdk
+          $SUDO env RATE="$RATE" RUNS="$RUNS" TRANSPORTS="$transports" OUT="results/v2/${{ inputs.mode }}/${{ inputs.instance_type }}" \
+            DPDK_MAC="${{ needs.start-runner-2.outputs.dpdk-mac }}" \
             bench/net_two_host.sh receive build-net results/v2/golden_hashes_12302019.txt \
             "${{ needs.start-runner-2.outputs.publisher-ip }}"
-          $SUDO chown -R "$(id -u):$(id -g)" results/v2/net2 || true
-          cat "results/v2/net2/${{ inputs.instance_type }}/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
+          $SUDO chown -R "$(id -u):$(id -g)" results/v2 || true
+          cat "results/v2/${{ inputs.mode }}/${{ inputs.instance_type }}/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: linux-net2-${{ github.run_id }}
-          path: results/v2/net2
+          name: linux-${{ inputs.mode }}-${{ github.run_id }}
+          path: results/v2/${{ inputs.mode }}
           retention-days: 30
 
   net2-publisher:
-    name: net2 publisher on ${{ inputs.instance_type }}
+    name: ${{ inputs.mode }} publisher on ${{ inputs.instance_type }}
     needs: [start-runner, start-runner-2]
     runs-on: ${{ needs.start-runner.outputs.label }}
     timeout-minutes: 180
@@ -484,13 +512,16 @@ jobs:
         # instances reach each other on TCP 31900 (docs/AWS_BENCHMARK.md).
         timeout-minutes: 150
         run: |
-          bench/net_two_host.sh publish build-net data/12302019.NASDAQ_ITCH50 \
+          transports="udp xdp"; [ "${{ inputs.mode }}" = net2-dpdk ] && transports=dpdk
+          TRANSPORTS="$transports" DPDK_IP="${{ needs.start-runner-2.outputs.dpdk-ip }}" \
+            DPDK_MAC="${{ needs.start-runner-2.outputs.dpdk-mac }}" \
+            bench/net_two_host.sh publish build-net data/12302019.NASDAQ_ITCH50 \
             "${{ needs.start-runner-2.outputs.receiver-ip }}"
 
   open-pr-net:
     name: Open pull request with Version 2 results
     needs: [benchmark, net2-receiver]
-    if: ${{ always() && ((inputs.mode == 'net' && needs.benchmark.result == 'success') || (inputs.mode == 'net2' && needs.net2-receiver.result == 'success')) }}
+    if: ${{ always() && ((inputs.mode == 'net' && needs.benchmark.result == 'success') || (startsWith(inputs.mode, 'net2') && needs.net2-receiver.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -505,7 +536,7 @@ jobs:
           base: main
           add-paths: results/v2/${{ inputs.mode }}
           commit-message: "Version 2 ${{ inputs.mode }} results (${{ inputs.instance_type }}, run ${{ github.run_id }})"
-          title: "Version 2 ${{ inputs.mode == 'net2' && 'two-host' || 'one-host' }} results: ${{ inputs.instance_type }}"
+          title: "Version 2 ${{ inputs.mode == 'net2-dpdk' && 'two-host DPDK' || inputs.mode == 'net2' && 'two-host' || 'one-host' }} results: ${{ inputs.instance_type }}"
           body-path: results/v2/${{ inputs.mode }}/${{ inputs.instance_type }}/SUMMARY.md
           delete-branch: true
 
@@ -583,3 +614,14 @@ jobs:
           else
             echo "nothing left running for run ${{ github.run_id }}"
           fi
+
+      # net2-dpdk's second interface is deleted with its instance; this only
+      # catches one left behind (created, but never attached).
+      - name: Delete any network interface tagged with this run
+        run: |
+          for eni in $(aws ec2 describe-network-interfaces \
+              --filters "Name=tag:GitHubRunId,Values=${{ github.run_id }}" "Name=status,Values=available" \
+              --query 'NetworkInterfaces[].NetworkInterfaceId' --output text); do
+            echo "deleting $eni"
+            aws ec2 delete-network-interface --network-interface-id "$eni" || true
+          done

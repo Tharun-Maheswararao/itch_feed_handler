@@ -476,7 +476,7 @@ If finals squeeze C3: cut DPDK, never cut recovery testing.
 | Plan | Built | Why |
 |---|---|---|
 | three load levels: original pace, 10× pace, full speed | a fixed rate (2 M msgs/s, about the opening burst) and full speed | the day at original pace takes 16 hours; a fixed rate is also what every Version 1 latency figure uses |
-| DPDK on EC2 with a second ENI bound to `vfio-pci` | DPDK receive path verified through DPDK's `af_packet` device in CI; ENA numbers are future work | the three-day time box: the runner action cannot attach a second interface, and binding the only one would cut off SSH and the runner |
+| DPDK on EC2 with a second ENI bound to `vfio-pci` | DPDK verified in CI through DPDK's `af_packet` device; on EC2, workflow `mode=net2-dpdk` attaches a second interface (created by the start job, since the runner action cannot) and binds it; not yet run | the three-day time box covered the receive path; the second interface came later, after the role was allowed to create one |
 | two hosts in a cluster placement group | two instances in the same subnet (`net2` mode) | the runner action has no placement-group input; latency between them is reported as measured |
 | GLIMPSE-like snapshot | the same, plus the book-message count and chained level digest at the snapshot point | lets every golden checkpoint after a snapshot be checked in full, not only the final book |
 | hardware receive stamps where available | `--hw-timestamps` asks for them; every result names its source | EC2's ENA has no hardware stamping, so EC2 rows are software or poll stamps, labelled |

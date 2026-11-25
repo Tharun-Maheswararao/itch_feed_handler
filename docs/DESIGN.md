@@ -871,8 +871,11 @@ poll-mode driver fills mbufs that `rte_eth_rx_burst` returns, with no system
 call and no kernel stack. It works and is verified in CI through DPDK's
 `af_packet` device on the namespace veth (no hugepages, no NIC), which
 proves the code path, not its speed. Real numbers need a second network
-interface bound to `vfio-pci` on bare metal, which the EC2 workflow does not
-create: within the plan's three-day limit, that part is future work.
+interface for DPDK, so the kernel keeps the first: the workflow's
+`mode=net2-dpdk` creates one on the receiver, binds it to `vfio-pci` (no-IOMMU
+mode, as EC2 has no guest IOMMU) and sends the feed to it, with a static
+neighbour entry on the publisher because nothing answers ARP for an
+interface DPDK owns (AWS_BENCHMARK.md).
 `rte_eal_init` pins the calling thread to the main lcore and the book
 thread then inherited that single core (2 ms p50 in the first run, both
 busy loops sharing one core); the receive path restores the original
