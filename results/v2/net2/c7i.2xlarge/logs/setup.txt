@@ -1,6 +1,6 @@
 interface enp39s0, receiver core 2, book core 3, rate 2000000
 driver: ena
-version: 7.0.0-1017-aws
+version: 7.0.0-1018-aws
 firmware-version: 
 expansion-rom-version: 
 bus-info: 0000:27:00.0

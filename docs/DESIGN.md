@@ -995,15 +995,16 @@ three clean runs; [summary](../results/v2/net/c7i.2xlarge/SUMMARY.md)):
 
 | Path | Stamp | p50 | p99 | p99.9 | Max (median of runs) |
 |---|---|---:|---:|---:|---:|
-| Version 1 file replay, parse to book | cycle counter | 0.47 µs | 4.05 µs | 8.11 µs | 1.13 ms |
-| kernel sockets, one host | kernel software receive | 6.78 µs | 16.38 µs | 22.53 µs | 153 µs |
-| AF_XDP, one host | user-space poll | 4.86 µs | 13.57 µs | 19.45 µs | 136 µs |
+| Version 1 file replay, parse to book | cycle counter | 0.47 µs | 4.69 µs | 8.96 µs | 1.29 ms |
+| kernel sockets, one host | kernel software receive | 6.78 µs | 16.13 µs | 22.53 µs | 166 µs |
+| AF_XDP, one host | user-space poll | 5.12 µs | 14.08 µs | 20.48 µs | 172 µs |
 
-Unlike the laptop VM, the pinned host repeats: each path's three clean runs
-agree within 0.7 µs at p50 and about 2 µs at p99, and the socket path's p50 was
-6.78 µs on two separate runs. AF_XDP saves about 2 µs at p50 and 3 µs at
-p99 and p99.9, although its user-space stamp comes later than the socket
-path's kernel stamp, so the comparison favours sockets. What this setup is
+Unlike the laptop VM, the pinned host repeats: this is the latest of three
+runs on separate days, and across them the socket path's p50 was 6.78 µs
+every time, AF_XDP's 4.86–5.12 µs, and p99 moved by under 0.6 µs. AF_XDP
+saves about 2 µs at every percentile, although its user-space stamp comes
+later than the socket path's kernel stamp, so the comparison favours
+sockets. What this setup is
 not: generic (copy-mode) XDP on a veth between two namespaces is a software
 path end to end, with no NIC and no zero-copy, so this is the floor of what
 AF_XDP saves here, not what it saves on a real NIC. That is the two-host
@@ -1019,10 +1020,10 @@ by re-request and snapshot resync, and ended with a verified book.
 ![Version 2 latency at each percentile](v2_latency.png)
 
 The chart puts each path's latency at every percentile on a "nines" axis,
-where tails differ ([`plot_net.py`](../scripts/plot_net.py)). The receiver
-saves its full histogram (`--histogram`); runs from before that have only
-p50, p90, p99 and p99.9, and their lines are drawn dashed through those
-four points.
+where tails differ ([`plot_net.py`](../scripts/plot_net.py)), drawn from
+the receiver's full histograms (`--histogram`), the three clean runs of a
+path merged; a run without histograms is drawn dashed through its four
+saved percentiles instead.
 
 **Across two EC2 hosts** (`c7i.2xlarge` each, ENA, the VPC between them,
 lines unicast to two ports on the receiver;
@@ -1030,12 +1031,13 @@ lines unicast to two ports on the receiver;
 
 | Path | Stamp | p50 | p99 | p99.9 | Max (median of runs) |
 |---|---|---:|---:|---:|---:|
-| kernel sockets | kernel software receive | 15.36 µs | 37.89 µs | 51.20 µs | 573 µs |
-| AF_XDP (copy mode, generic XDP on ENA) | user-space poll | 11.26 µs | 31.23 µs | 44.03 µs | 196 µs |
+| kernel sockets | kernel software receive | 15.62 µs | 39.94 µs | 56.32 µs | 319 µs |
+| AF_XDP (copy mode, generic XDP on ENA) | user-space poll | 11.52 µs | 33.79 µs | 48.13 µs | 262 µs |
 
-The network itself adds about 8.6 µs at p50 to the socket path and 6.4 µs
-to AF_XDP, and AF_XDP's saving grows from about 2 to about 4 µs at p50 and
-from 3 to 7 µs at p99 once a real NIC and driver are in the path,
+(The earlier two-host run: 15.36 and 11.26 µs at p50.) The network itself
+adds about 8.8 µs at p50 to the socket path and 6.4 µs to AF_XDP, and
+AF_XDP's saving grows from about 2 to about 4 µs at p50 and from 2 to 6 µs
+at p99 once a real NIC and driver are in the path,
 presumably because the work AF_XDP skips (the IP and UDP stack, the
 socket queue, the system call per batch) costs more behind a real driver
 than on a veth; this run does not break that down. Wire to book is measured on the receiver alone (its
@@ -1053,13 +1055,32 @@ interface. Neither has run on EC2 yet.
 
 Every run passed against the golden file, including both loss runs (all
 251 checkpoints with queue order) and both full-speed runs (recovered by
-re-request and snapshot resync). One thing in these runs is not explained:
-the loss runs' median wire-to-book latency was 3.7 ms (sockets) and 5.1 ms
-(AF_XDP) across two hosts against about 11 µs for the same runs on one
-host. Those are verification runs, whose latency includes queue-order
-walks at every checkpoint and messages waiting behind gaps, so it was never
-a latency result, and the books were right; but why two hosts move the
-median that much has not been investigated.
+re-request and snapshot resync).
+
+**Why the two-host loss runs have a millisecond median.** The first two-host
+run's loss runs had a median of 3.7 ms (sockets) and 5.1 ms (AF_XDP), against
+about 11 µs for the same runs on one host. The full histograms explain it:
+
+| Loss run | Messages waiting > 100 µs | > 10 ms | Gaps |
+|---|---:|---:|---:|
+| kernel sockets, one host | 42.3% | 38.6% | 3,908 |
+| AF_XDP, one host | 42.9% | 39.1% | 1,205 |
+| kernel sockets, two hosts | 55.4% | 51.0% | 7,914 |
+| AF_XDP, two hosts | 56.7% | 52.3% | 5,587 |
+| any clean run | 0.0% | 0.0% | 0 |
+
+A loss run's latency has two clusters, microseconds and tens of
+milliseconds. The slow cluster is mostly the verification itself: these are
+the runs that walk every order queue at each of the 251 checkpoints, which
+holds the book thread for tens of milliseconds while messages queue behind
+it (the clean runs, which skip the walk, have no slow cluster at all), plus
+the messages waiting behind gaps. On one host the slow cluster holds about
+42% of messages, so the median sits in the fast one; across two hosts the
+lines arrive further apart, short gaps between them open two to five times
+as often, and the slow cluster passes 50%, so the median jumps across.
+The p90s were already milliseconds in both setups. So the median of a loss
+run is not a latency figure; the clean runs are, and the loss runs prove the
+book.
 
 ## 18. PerfGuard: performance gates in CI
 

@@ -419,25 +419,27 @@ groups; median of three clean runs;
 
 | Receive path | Timestamp source | p50 | p99 | p99.9 | Book after seeded loss |
 |---|---|---:|---:|---:|---|
-| Version 1 file replay (reference) | cycle counter | 0.47 µs | 4.05 µs | 8.11 µs | reference |
-| kernel sockets (`recvmmsg`) | kernel software receive | 6.78 µs | 16.38 µs | 22.53 µs | **251 of 251 checkpoints**, 3,983 gaps recovered |
-| **AF_XDP** (copy mode, generic XDP) | user-space poll | **4.86 µs** | **13.57 µs** | **19.45 µs** | **251 of 251 checkpoints**, 1,198 gaps recovered |
+| Version 1 file replay (reference) | cycle counter | 0.47 µs | 4.69 µs | 8.96 µs | reference |
+| kernel sockets (`recvmmsg`) | kernel software receive | 6.78 µs | 16.13 µs | 22.53 µs | **251 of 251 checkpoints**, 3,908 gaps recovered |
+| **AF_XDP** (copy mode, generic XDP) | user-space poll | **5.12 µs** | **14.08 µs** | **20.48 µs** | **251 of 251 checkpoints**, 1,205 gaps recovered |
 
-* **AF_XDP is about 2 µs faster at the median and 3 µs faster at p99 and
-  p99.9**, although its stamp is taken later (after the poll finds the
-  packet), which favours the socket path; the real difference is if
-  anything larger. The three clean runs of each path agree to within
-  0.7 µs at p50, and the socket path reproduced its 6.78 µs p50 exactly
-  on the earlier run (PR 5).
+* **AF_XDP is about 2 µs faster at every percentile**, although its stamp
+  is taken later (after the poll finds the packet), which favours the
+  socket path; the real difference is if anything larger. The table is
+  the latest of three runs on separate days; the socket path's p50 was
+  6.78 µs in all three, AF_XDP's 4.86–5.12 µs, and p99 moved by under
+  0.6 µs.
 * **Wire to book costs about 6 µs more than Version 1's parse to book**:
   that is the network stack, the MoldUDP64 framing and arbitration, and a
   second clock (CLOCK_REALTIME, not the cycle counter).
 * **The book is right under loss**: 0.1% loss per line, 0.02% on both, a
   500-packet burst on both, duplicates and reordering, and every checkpoint
   (level digest after every message, queue order at every checkpoint)
-  matches, with zero heap allocations after warmup. The loss runs' tails
-  (about 150 ms) are the queue-order verification walks and recovery, not
-  the network.
+  matches, with zero heap allocations after warmup. The loss runs' latency
+  is not a latency result: those runs also walk every order queue at each
+  of the 251 checkpoints to prove queue order, which holds the book thread
+  for tens of milliseconds each time, so about 42% of their messages wait
+  more than 100 µs (0.0% in the clean runs).
 * **Full speed** (the publisher sends 6–12 M msgs/s, more than a 4-core host
   receives): hundreds of thousands of packets dropped, filled by re-requests
   and snapshot resyncs, and the book still matches at the end. A recovery
@@ -450,11 +452,12 @@ workflow `mode=net2`):
 
 | Receive path | Timestamp source | p50 | p99 | p99.9 | Book after seeded loss |
 |---|---|---:|---:|---:|---|
-| kernel sockets (`recvmmsg`) | kernel software receive | 15.36 µs | 37.89 µs | 51.20 µs | **251 of 251 checkpoints**, 5,724 gaps recovered |
-| **AF_XDP** (copy mode, generic XDP on the ENA interface) | user-space poll | **11.26 µs** | **31.23 µs** | **44.03 µs** | **251 of 251 checkpoints**, 1,173 gaps recovered |
+| kernel sockets (`recvmmsg`) | kernel software receive | 15.62 µs | 39.94 µs | 56.32 µs | **251 of 251 checkpoints**, 7,914 gaps recovered |
+| **AF_XDP** (copy mode, generic XDP on the ENA interface) | user-space poll | **11.52 µs** | **33.79 µs** | **48.13 µs** | **251 of 251 checkpoints**, 5,587 gaps recovered |
 
-Over a real network AF_XDP saves about 4 µs at p50 and 7 µs at p99, about
-twice what it saved on one host. Both stamps are taken on the receiving
+Over a real network AF_XDP saves about 4 µs at p50 and 6 µs at p99, about
+twice what it saved on one host; the earlier two-host run measured 15.36
+and 11.26 µs at p50. Both stamps are taken on the receiving
 host, so no clock synchronisation between the hosts is involved; ENA has
 no hardware timestamping (`ethtool -T`: no PTP clock), so no row says
 "NIC". Zero-copy AF_XDP was not available on this ENA driver, so it ran in
@@ -464,8 +467,8 @@ so every feed packet reached the socket's queue.
 ![Version 2 wire-to-book latency at each percentile, one host and two hosts](docs/v2_latency.png)
 
 The chart is drawn by [`scripts/plot_net.py`](scripts/plot_net.py) from the
-results directories; lines drawn through four percentiles only are dashed
-(runs from before the receiver saved full histograms).
+receiver's full histograms (`--histogram`), the three clean runs of each
+path merged.
 
 **The full Nasdaq day over the network** (M4, loopback, two lines, 2 M
 msgs/s, [log](results/v2/c2_full_day_loopback_m4.txt)): all 268,744,780

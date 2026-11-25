@@ -1,31 +1,31 @@
 CPU      Intel(R) Xeon(R) Platinum 8488C (4 physical / 8 logical cores)
-OS       Linux 7.0.0-1017-aws x86_64
+OS       Linux 7.0.0-1018-aws x86_64
 Compiler gcc 13.3.0
 Flags    -O3 -DNDEBUG -Wall -Wextra -Wpedantic -march=native [Release]
-Clock    rdtsc @ 2400.001 MHz (0.42 ns per tick, measured resolution 12.50 ns)
+Clock    rdtsc @ 2399.989 MHz (0.42 ns per tick, measured resolution 13.33 ns)
 file     data/12302019.NASDAQ_ITCH50 (8.25 GB)
 queue    spsc (this repo), capacity 16384 slots
 warmup 1 done: 131.63 s
 Run 1 [fast]  wall 131.626 s   2.04 M file msgs/s   2.00 M book msgs/s
-  book msgs 263250843   timed 263250843   mean book update 234.4 ns   ring depth at samples p50 0 p99 7 max 2094
+  book msgs 263250843   timed 263250843   mean book update 250.5 ns   ring depth at samples p50 0 p99 9 max 2313
   latency         p50        p90        p99       p999        max       mean
-  total        466 ns     666 ns    4.16 us    8.32 us    1.13 ms     581 ns
-  queue        226 ns     340 ns    3.95 us    7.89 us    1.13 ms     346 ns
-  book         233 ns     360 ns     560 ns     786 ns  257.06 us     234 ns
+  total        466 ns     693 ns    4.69 us    8.96 us    1.27 ms     590 ns
+  queue        226 ns     300 ns    4.37 us    8.75 us    1.27 ms     339 ns
+  book         240 ns     400 ns     640 ns     933 ns  170.32 us     250 ns
   book: adds 118631456  exec 5822741  cancel 2787676  delete 114360997  replace 21639067  live 0  peak 1924078  unknown_ref 0  overfill 0
-Run 2 [fast]  wall 131.625 s   2.04 M file msgs/s   2.00 M book msgs/s
-  book msgs 263250843   timed 263250843   mean book update 233.5 ns   ring depth at samples p50 0 p99 7 max 2104
+Run 2 [fast]  wall 131.626 s   2.04 M file msgs/s   2.00 M book msgs/s
+  book msgs 263250843   timed 263250843   mean book update 252.7 ns   ring depth at samples p50 0 p99 8 max 2436
   latency         p50        p90        p99       p999        max       mean
-  total        466 ns     666 ns    4.05 us    8.11 us    1.12 ms     574 ns
-  queue        226 ns     333 ns    3.84 us    7.89 us    1.12 ms     341 ns
-  book         233 ns     360 ns     560 ns     773 ns  250.78 us     233 ns
+  total        466 ns     706 ns    4.80 us    9.17 us    1.30 ms     605 ns
+  queue        226 ns     306 ns    4.48 us    8.75 us    1.30 ms     352 ns
+  book         240 ns     406 ns     653 ns     960 ns  438.93 us     253 ns
   book: adds 118631456  exec 5822741  cancel 2787676  delete 114360997  replace 21639067  live 0  peak 1924078  unknown_ref 0  overfill 0
-Run 3 [fast]  wall 131.625 s   2.04 M file msgs/s   2.00 M book msgs/s
-  book msgs 263250843   timed 263250843   mean book update 233.7 ns   ring depth at samples p50 0 p99 7 max 2153
+Run 3 [fast]  wall 131.626 s   2.04 M file msgs/s   2.00 M book msgs/s
+  book msgs 263250843   timed 263250843   mean book update 253.0 ns   ring depth at samples p50 0 p99 8 max 2447
   latency         p50        p90        p99       p999        max       mean
-  total        466 ns     666 ns    4.05 us    8.11 us    1.13 ms     575 ns
-  queue        226 ns     333 ns    3.84 us    7.89 us    1.13 ms     342 ns
-  book         233 ns     360 ns     560 ns     773 ns  250.56 us     234 ns
+  total        466 ns     706 ns    4.69 us    8.96 us    1.29 ms     603 ns
+  queue        226 ns     306 ns    4.48 us    8.75 us    1.29 ms     350 ns
+  book         240 ns     406 ns     653 ns     933 ns  267.08 us     253 ns
   book: adds 118631456  exec 5822741  cancel 2787676  delete 114360997  replace 21639067  live 0  peak 1924078  unknown_ref 0  overfill 0
 
 median run by p99 latency: run 3
