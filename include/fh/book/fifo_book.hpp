@@ -69,6 +69,12 @@ public:
 #if defined(FH_INJECT_HOT_ALLOC)
         inject_log_.push_back(ref);  // deliberate: grows with no reserve, so it reallocates mid-replay
 #endif
+#if defined(FH_INJECT_SLOW_BOOK)
+        // Deliberate: a few hundred extra instructions per add (+40% of the
+        // replay's instruction count). The Cachegrind gate's must-fail CI check.
+        for (volatile uint32_t i = 0; i < 32; i = i + 1) {
+        }
+#endif
         bool inserted;
         uint32_t* slot = map_.insert(ref, inserted);
         if (!slot) {

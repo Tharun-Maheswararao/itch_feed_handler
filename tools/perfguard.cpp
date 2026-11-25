@@ -14,6 +14,14 @@
 //       Exit status 1 if any run allocated after warmup: that check is a
 //       hard gate, the timings are data for the gate to compare.
 //
+//   perfguard count FILE [--warmup 1000000]
+//       Replay FILE through FifoBook once, with no timers, for Cachegrind's
+//       instruction count (bench/cachegrind_gate.sh). Built with Valgrind's
+//       headers, only the replay after warmup is instrumented (client requests
+//       and --instr-at-start=no), so book construction and file mapping do not
+//       count. Instruction counts do not depend on the machine's load, which
+//       makes them a gate shared CI runners can enforce.
+//
 // Linked with fh_alloc_counter, so operator new is counted.
 #include <sys/resource.h>
 
@@ -35,6 +43,13 @@
 #include "fh/stats/timer.hpp"
 #include "fh/util/platform.hpp"
 #include "fh/util/sysinfo.hpp"
+
+#if __has_include(<valgrind/cachegrind.h>)
+#include <valgrind/cachegrind.h>
+#define FH_HAVE_CACHEGRIND 1
+#else
+#define FH_HAVE_CACHEGRIND 0
+#endif
 
 using namespace fh;
 using clk = std::chrono::steady_clock;
@@ -324,12 +339,44 @@ int cmd_run(int argc, char** argv) {
 
 }  // namespace
 
+// One untimed replay for an instruction count. Prints what it did, so a
+// gate comparing two builds can check they did the same work.
+int cmd_count(int argc, char** argv) {
+    if (argc < 3) return 2;
+    uint64_t warmup = 1'000'000;
+    for (int i = 3; i + 1 < argc; i += 2)
+        if (!std::strcmp(argv[i], "--warmup")) warmup = std::stoull(argv[i + 1]);
+    MappedFile f(argv[2]);
+    f.prefault();
+    const Prefix warm = find_prefix(f.data(), f.end(), warmup);
+    auto book = std::make_unique<FifoBook<false>>();
+    uint64_t book_msgs = 0;
+    parse_buffer(f.data(), warm.end, [&](const Msg& m) { apply(*book, m); });
+#if FH_HAVE_CACHEGRIND
+    CACHEGRIND_START_INSTRUMENTATION;
+#endif
+    const ParseStats st = parse_buffer(warm.end, f.end(), [&](const Msg& m) {
+        apply(*book, m);
+        ++book_msgs;
+    });
+#if FH_HAVE_CACHEGRIND
+    CACHEGRIND_STOP_INSTRUMENTATION;
+#endif
+    std::printf("count: %llu messages after a %llu-message warmup, %llu book messages, %zu live orders at the end\n",
+                (unsigned long long)st.messages, (unsigned long long)warm.messages, (unsigned long long)book_msgs,
+                book->order_count());
+    std::printf("cachegrind client requests: %s\n", FH_HAVE_CACHEGRIND ? "yes (replay after warmup only)"
+                                                                        : "no (whole program counted)");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     const std::string cmd = argc > 1 ? argv[1] : "";
     int rc = 2;
     try {
         if (cmd == "slice") rc = cmd_slice(argc, argv);
         else if (cmd == "run") rc = cmd_run(argc, argv);
+        else if (cmd == "count") rc = cmd_count(argc, argv);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "perfguard: %s\n", e.what());
         return 1;
@@ -337,6 +384,7 @@ int main(int argc, char** argv) {
     if (rc == 2)
         std::fprintf(stderr,
                      "usage: perfguard slice IN OUT [--messages N]\n"
-                     "       perfguard run FILE [--warmup N] [--runs N] [--cpu N] [--json OUT]\n");
+                     "       perfguard run FILE [--warmup N] [--runs N] [--cpu N] [--json OUT]\n"
+                     "       perfguard count FILE [--warmup N]\n");
     return rc;
 }

@@ -617,6 +617,19 @@ under seeded loss, late join included, each run matching the golden model
 with zero allocations; a DPDK job does the same through DPDK's `af_packet`
 device.
 
+**PerfGuard**, the performance gate, runs on every push and pull request
+too: the head and base builds replay the first 10 M messages of the Nasdaq
+day under Cachegrind in the same job, and the head fails if its book replay
+executes more than 1% more instructions (about 298 per book message today).
+Instruction counts are deterministic (two builds of the same code count
+the same 2,350,762,386 instructions), so unlike timings they can gate on a
+shared runner; a deliberately slowed build (`-DFH_INJECT_SLOW_BOOK=ON`, +40%)
+must fail it. A second gate fails any heap allocation after warmup
+(`perfguard run`). The input is fetched from Nasdaq's public file and
+checked against a pinned SHA-256, never stored in the repository
+([`bench/perfguard_slice.sh`](bench/perfguard_slice.sh),
+[DESIGN.md section 18](docs/DESIGN.md#18-perfguard-performance-gates-in-ci)).
+
 ## Repository layout
 
 ```

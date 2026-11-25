@@ -112,6 +112,67 @@ jobs:
             echo "::error::perfguard did not catch the injected allocation (exit $status)"; exit 1
           fi
 
+  # PerfGuard's instruction-count gate. Base and head are built in this one
+  # job, with the same compiler, and run under Cachegrind on the same input
+  # (the first 10 M messages of the Nasdaq day, fetched from Nasdaq and
+  # checked against a pinned SHA-256, cached by that hash). Head fails if its
+  # book replay executes more than 1% more instructions than base. Counts are
+  # deterministic, so this gates on shared runners where timings cannot.
+  # The second step proves the gate can fail.
+  perfguard-cachegrind:
+    name: PerfGuard instruction count (Cachegrind, base vs head)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Install Valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind bc
+      - name: Build head
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFH_NATIVE=OFF -DFH_BUILD_TESTS=OFF -DFH_WITH_BOOST=OFF
+          cmake --build build -j4 --target perfguard
+      - name: Nasdaq 10 M-message slice (cached by its SHA-256)
+        id: slice
+        uses: actions/cache@v4
+        with:
+          path: perfguard_10M.itch
+          key: perfguard-slice-ec22cb9ba319e03b
+      - name: Fetch and verify the slice
+        if: steps.slice.outputs.cache-hit != 'true'
+        run: bench/perfguard_slice.sh perfguard_10M.itch build/perfguard
+      - name: Gate head against base
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)
+          else
+            base="${{ github.event.before }}"
+            if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=$(git rev-parse HEAD^); fi
+          fi
+          echo "base $base, head $(git rev-parse HEAD)"
+          git worktree add -q ../base "$base"
+          if ! grep -q '"count"' ../base/tools/perfguard.cpp; then
+            echo "base predates perfguard count: nothing to compare against yet" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cmake -S ../base -B ../base/build -DCMAKE_BUILD_TYPE=Release -DFH_NATIVE=OFF -DFH_BUILD_TESTS=OFF -DFH_WITH_BOOST=OFF > /dev/null
+          cmake --build ../base/build -j4 --target perfguard > /dev/null
+          bench/cachegrind_gate.sh ../base/build/perfguard build/perfguard perfguard_10M.itch 1.0 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The gate catches a deliberate slowdown
+        run: |
+          cmake -S . -B build-slow -DCMAKE_BUILD_TYPE=Release -DFH_NATIVE=OFF -DFH_BUILD_TESTS=OFF -DFH_WITH_BOOST=OFF \
+            -DFH_INJECT_SLOW_BOOK=ON > /dev/null 2>&1
+          cmake --build build-slow -j4 --target perfguard > /dev/null
+          set +e
+          bench/cachegrind_gate.sh build/perfguard build-slow/perfguard perfguard_10M.itch 1.0 > slow.txt
+          status=$?
+          set -e
+          cat slow.txt
+          if [ "$status" -eq 1 ] && grep -q "^\*\*FAIL\*\*" slow.txt; then
+            echo "OK: the injected slowdown failed the gate"
+          else
+            echo "::error::the Cachegrind gate did not catch FH_INJECT_SLOW_BOOK (exit $status)"; exit 1
+          fi
+
   end-to-end:
     name: end-to-end on a synthetic feed
     runs-on: ubuntu-24.04

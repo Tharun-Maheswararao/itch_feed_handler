@@ -977,3 +977,39 @@ host. Those are verification runs, whose latency includes queue-order
 walks at every checkpoint and messages waiting behind gaps, so it was never
 a latency result, and the books were right; but why two hosts move the
 median that much has not been investigated.
+
+## 18. PerfGuard: performance gates in CI
+
+Tests catch a wrong book; PerfGuard catches a slower one, on every push and
+pull request ([`tools/perfguard.cpp`](../tools/perfguard.cpp)).
+
+| Gate | Fails when | Why it can gate in CI |
+|---|---|---|
+| Allocation (`perfguard run`) | any heap allocation after warmup | an allocation count does not depend on the machine |
+| Instruction count (`perfguard count` under Cachegrind, [`bench/cachegrind_gate.sh`](../bench/cachegrind_gate.sh)) | head's book replay executes more than 1% more instructions than base's | Cachegrind counts executed instructions, not time: two builds of the same code give exactly the same count on any load |
+
+Both gates are proven able to fail: CI builds a deliberate regression for
+each (`FH_INJECT_HOT_ALLOC`, `FH_INJECT_SLOW_BOOK`) and passes only if the
+gate rejects it.
+
+**Input.** The first 10 M messages of the 2019-12-30 day (to 09:32:05, so it
+includes the open, not only pre-market quoting), sliced as a prefix so every
+order a later message refers to is inside it. CI fetches it from Nasdaq's
+public file, reading only the first few hundred MB of the 3.5 GB download,
+checks it against a pinned SHA-256 and caches it by that hash; the data is
+never stored in the repository.
+
+**Same job, both builds.** Base (the merge base of a pull request, or the
+previous commit on a push) and head are built and counted in one job, on the
+same runner image and compiler, so a compiler update on the runners cannot
+show up as a regression. Only the replay after a 1 M-message warmup is
+counted (Valgrind client requests with `--instr-at-start=no`), so the book's
+construction and the file mapping do not dilute the result. Today: 2.35 G
+instructions for 7.9 M book messages, about 298 per message.
+
+**What it does not catch.** Instructions are not time: a change that keeps
+the count but adds cache misses (a worse memory layout, say) passes. A
+timing gate on pinned EC2 hardware would catch that; it is deferred, since
+it needs a dedicated host per run and adds nothing a reviewer cannot already
+see in the benchmark workflow.
+
