@@ -262,8 +262,18 @@ Version 1 itself.
    cost paid 1 time in 16. Ring index batching (`--ring-batch K`) stays off
    by default: +6–10% unpaced throughput, no paced-latency gain
    ([diagnosis](../results/linux/diagnose/DIAGNOSE.md)).
-2. **32-byte messages** by bit-packing side, type and locate. That puts two
-   messages per 64-byte line and halves ring bandwidth.
+2. ~~**32-byte messages** by bit-packing side, type and locate. That puts two
+   messages per 64-byte line and halves ring bandwidth.~~ Measured, not
+   worth it. `micro_bench` moves 32-byte and 48-byte payloads through the
+   same ring (M4, mains power, three runs): at batch 1, the default, 32 bytes
+   is *slower* (32.5–34.0 against 20.6–24.9 ns per message), because with
+   more messages per cache line the producer writes more often into the line
+   the consumer is reading, and the line bounces between cores; at batch 8
+   it saves about 0.5 ns (4.9–5.2 against 5.5–5.6). Against about 100 ns of
+   book work per message on the full day, that is not worth dropping the
+   ITCH timestamp and narrowing the latency stamp to fit. x86's 64-byte
+   lines change the ratios, not the conclusion; the micro-benchmark stays
+   so it can be checked there.
 3. **Store a level handle in the order.** A price-indexed array around the
    touch (a ring of levels indexed by `price − base`) gives O(1) level lookup
    and removes the remaining search on every execute, cancel and delete.

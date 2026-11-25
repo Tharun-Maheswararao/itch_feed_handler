@@ -95,6 +95,40 @@ int main(int argc, char** argv) {
         std::snprintf(name, sizeof name, "spsc transfer, batch %zu%s", batch, pinned_p && pinned_c ? ", pinned" : "");
         std::printf("%-28s %8.3f s  %7.2f ns/msg  %7.1f M msgs/s\n", name, tq, tq * 1e9 / kN, kN / tq / 1e6);
     }
+
+    // Would 32-byte messages pay (DESIGN.md section 10, item 2)? The same
+    // transfer with a 32-byte payload: two per 64-byte line instead of 1.33.
+    // This bounds the gain: a real pipeline also does ~100 ns of book work
+    // per message, so the ring is rarely the bottleneck.
+    struct alignas(16) Msg32 {
+        uint64_t ref, a, b, c;
+    };
+    static_assert(sizeof(Msg32) == 32);
+    for (std::size_t batch : {std::size_t{1}, std::size_t{8}}) {
+        auto q = std::make_unique<SpscQueue<Msg32, 16384>>();
+        q->set_batch(batch);
+        const double tq = best_of(1, [&] {
+            std::thread c([&] {
+                pin_current_thread(cpu_c);
+                Msg32 m;
+                for (uint64_t i = 0; i < kN; ++i) {
+                    q->pop(m);
+                    sink += m.ref;
+                }
+            });
+            pin_current_thread(cpu_p);
+            Msg32 m{};
+            for (uint64_t i = 0; i < kN; ++i) {
+                m.ref = i;
+                q->push(m);
+            }
+            q->flush();
+            c.join();
+        });
+        std::printf("%-28s %8.3f s  %7.2f ns/msg  %7.1f M msgs/s\n",
+                    batch == 1 ? "spsc 32-byte msgs, batch 1" : "spsc 32-byte msgs, batch 8", tq, tq * 1e9 / kN,
+                    kN / tq / 1e6);
+    }
     std::printf("(checksum %llx)\n", (unsigned long long)sink);
     return 0;
 }
