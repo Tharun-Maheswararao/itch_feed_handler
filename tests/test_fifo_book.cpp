@@ -9,6 +9,7 @@
 #include "fh/book/apply.hpp"
 #include "fh/book/compare.hpp"
 #include "fh/book/fifo_book.hpp"
+#include "fh/book/lookahead.hpp"
 #include "fh/book/golden_book.hpp"
 #include "fh/book/golden_fifo_book.hpp"
 #include "fh/parser/parser.hpp"
@@ -268,3 +269,35 @@ TEST(FifoBookDifferential, MatchesBothGoldenModelsOnEveryMessage) {
     EXPECT_GT(fifo->fifo_counters().far_levels, 0u) << "wide feed should exercise the treap";
     EXPECT_GT(fifo->fifo_counters().recentres, 20u) << "wide feed should move windows";
 }
+
+// Lookahead only prefetches: applied two messages late, with flushes at
+// arbitrary points, the book must end up identical, and the after-callback
+// must see every message once, in order.
+TEST(FifoLookahead, SameBookAsApplyingDirectly) {
+    const auto feed = synth::synthetic_feed(300'000, 19, 24, /*wide=*/true);
+    std::vector<Msg> msgs;
+    parse_buffer(feed.data(), feed.data() + feed.size(), [&](const Msg& m) { msgs.push_back(m); });
+    auto direct = std::make_unique<FifoBook<true>>();
+    auto ahead = std::make_unique<FifoBook<true>>();
+    uint64_t seen = 0, digest_direct = 0, digest_ahead = 0;
+    auto after = [&](const Msg& m) {
+        EXPECT_EQ(m.ref, msgs[seen].ref);
+        EXPECT_EQ(m.type, msgs[seen].type);
+        ++seen;
+        digest_ahead = mix64(digest_ahead ^ ahead->hash());
+    };
+    Lookahead la(*ahead, after);
+    for (std::size_t i = 0; i < msgs.size(); ++i) {
+        apply(*direct, msgs[i]);
+        digest_direct = mix64(digest_direct ^ direct->hash());
+        la.push(msgs[i]);
+        if (i % 997 == 0) la.flush();  // a quiet moment
+    }
+    la.flush();
+    EXPECT_EQ(seen, msgs.size());
+    EXPECT_EQ(digest_ahead, digest_direct);  // equal after every single message
+    EXPECT_EQ(ahead->order_hash(), direct->order_hash());
+    std::string err;
+    EXPECT_TRUE(ahead->check_invariants(&err)) << err;
+}
+

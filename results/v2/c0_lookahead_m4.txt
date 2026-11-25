@@ -1,0 +1,24 @@
+# Two-message prefetch lookahead for the order-level book (include/fh/book/lookahead.hpp)
+# Apple M4, mains power (pmset: AC), unpinned. fifo_check --speed-only: parse + book, single thread, best of 2.
+
+## 10 M-message PerfGuard sample (data/perfguard_10M.itch, SHA-256 ec22cb9b...), four rounds
+  Version 1 FastBook (aggregated)   43.3  43.9  49.2  44.0 ns/book msg
+  Version 2 FifoBook (order level)  55.8  55.3  54.9  55.0 ns/book msg
+  FifoBook + 2-message lookahead    43.6  44.3  44.7  43.9 ns/book msg
+
+## Full day (263,250,843 book messages)
+  Version 1 FastBook (aggregated)   26.48 s  100.6 ns/book msg
+  Version 2 FifoBook (order level)  31.44 s  119.4 ns/book msg  (+19%)
+  FifoBook + 2-message lookahead    26.90 s  102.2 ns/book msg  (+2%)
+
+Equivalence: tests/test_fifo_book.cpp FifoLookahead.SameBookAsApplyingDirectly (level digest equal
+after every message, queue-order hash and invariants equal at the end, with random flushes).
+
+## itch_receiver over loopback, 10 M-message sample, two lines, --no-queue-hash, before vs after
+# (before: the receiver applying each message as popped; after: lookahead while the ring holds
+#  messages, flushed whenever it is empty). macOS kernel stamps have 1 us resolution.
+full speed, before: FAIL x2 (fell behind, kernel drops, no recovery configured: unfilled gap)
+full speed, after:  PASS x2, 10.69 and 10.89 M msgs/s received, 0 gaps
+paced 2 M msgs/s, four alternating rounds each:
+  before: p50 3.01 us x4, p99 8.06 us x4, p99.9 16.13 / 24.06 / 11.01 / 29.18 us
+  after:  p50 3.01 us x4, p99 7.04 us x4, p99.9 11.01 / 75.78 / 12.03 / 10.24 us

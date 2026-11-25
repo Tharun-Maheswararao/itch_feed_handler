@@ -95,6 +95,16 @@ public:
         zero_used_ = false;
     }
 
+    // Prefetch hints (no effect on contents). prefetch() starts loading the
+    // key's home slot; peek_home() returns the value only if the key sits
+    // in its home slot, without probing further, so a hint costs a few
+    // instructions and a miss on it costs nothing but a lost hint.
+    void prefetch(uint64_t key) const noexcept { __builtin_prefetch(&slots_[home(key)]); }
+    const uint32_t* peek_home(uint64_t key) const noexcept {
+        const Slot& s = slots_[home(key)];
+        return key != 0 && s.key == key ? &s.value : nullptr;
+    }
+
     std::size_t size() const noexcept { return size_ + (zero_used_ ? 1 : 0); }
     std::size_t capacity() const noexcept { return slots_.size(); }
     std::size_t limit() const noexcept { return limit_; }

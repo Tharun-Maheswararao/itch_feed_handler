@@ -5,6 +5,7 @@
 
 #include "fh/book/apply.hpp"
 #include "fh/book/fifo_book.hpp"
+#include "fh/book/lookahead.hpp"
 #include "fh/net/udp.hpp"
 #include "fh/queue/spsc_queue.hpp"
 #include "fh/recovery/snapshot.hpp"
@@ -95,11 +96,32 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
         else if (!r.first_mismatch) r.first_mismatch = n;
         ++next;
     };
+    // Everything that follows a book update, per message, in order.
+    auto after = [&](const Msg& m) {
+        digest = golden::chain(digest, book.hash());
+        ++n;
+        if (m.flags & kMsgSampled) {
+            const uint64_t now = realtime_ns();
+            r.latency.record(now > m.stamp ? now - m.stamp : 0);
+        }
+        if (g && n % g->every == 0 && next < g->checkpoints.size()) check();
+    };
+    // While messages are queued, apply each two messages late so its memory
+    // is already being fetched (lookahead.hpp). When the ring is empty,
+    // apply what is held at once: a quiet feed is never delayed.
+    Lookahead la(book, after);
     Msg m;
     for (;;) {
-        ring.pop(m);
-        if (m.type == MsgType::EndOfStream) break;
+        if (!ring.try_pop(m)) {
+            la.flush();
+            ring.pop(m);
+        }
+        if (m.type == MsgType::EndOfStream) {
+            la.flush();
+            break;
+        }
         if (m.type == MsgType::SnapshotLoad) {
+            la.flush();
             // The book after message m.ref, from the recovery thread's buffer.
             // The snapshot also carries the book-message count and level
             // digest at that point, so the per-message chain continues and
@@ -120,14 +142,7 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
             }
             continue;
         }
-        apply(book, m);
-        digest = golden::chain(digest, book.hash());
-        ++n;
-        if (m.flags & kMsgSampled) {
-            const uint64_t now = realtime_ns();
-            r.latency.record(now > m.stamp ? now - m.stamp : 0);
-        }
-        if (g && n % g->every == 0 && next < g->checkpoints.size()) check();
+        la.push(m);
     }
     r.book_msgs = n;
     if (g) {

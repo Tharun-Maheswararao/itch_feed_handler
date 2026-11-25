@@ -18,6 +18,7 @@
 #include "fh/book/apply.hpp"
 #include "fh/book/fast_book.hpp"
 #include "fh/book/fifo_book.hpp"
+#include "fh/book/lookahead.hpp"
 #include "fh/parser/mapped_file.hpp"
 #include "fh/util/platform.hpp"
 #include "fh/parser/parser.hpp"
@@ -46,10 +47,21 @@ int speed_compare(const MappedFile& f, uint64_t book_msgs) {
     };
     const double t_fifo = best([] { return std::make_unique<FifoBook<false>>(); });
     const double t_fast = best([] { return std::make_unique<FastBook<false>>(); });
+    double t_look = 1e300;
+    for (int i = 0; i < 2; ++i) {
+        auto bk = std::make_unique<FifoBook<false>>();
+        Lookahead<FifoBook<false>> la(*bk);
+        const auto t0 = clk::now();
+        parse_buffer(f.data(), f.end(), [&](const Msg& m) { la.push(m); });
+        la.flush();
+        t_look = std::min(t_look, std::chrono::duration<double>(clk::now() - t0).count());
+    }
     std::printf("speed (parse + book, single thread, best of 2, %llu book msgs):\n", (unsigned long long)book_msgs);
     std::printf("  Version 1 FastBook (aggregated)   %.2f s  %.1f ns/book msg\n", t_fast, t_fast * 1e9 / book_msgs);
     std::printf("  Version 2 FifoBook (order level)  %.2f s  %.1f ns/book msg  (%+.0f%%)\n", t_fifo,
                 t_fifo * 1e9 / book_msgs, 100.0 * (t_fifo - t_fast) / t_fast);
+    std::printf("  FifoBook + 2-message lookahead    %.2f s  %.1f ns/book msg  (%+.0f%%)\n", t_look,
+                t_look * 1e9 / book_msgs, 100.0 * (t_look - t_fast) / t_fast);
     return 0;
 }
 

@@ -162,6 +162,14 @@ public:
         hash_ = 0;
     }
 
+    // Prefetch hints for a message a little ahead (see lookahead.hpp):
+    // the order map slot for a reference, then, once that slot has had time
+    // to arrive, the order node it points to. Neither changes the book.
+    void prefetch_ref(uint64_t ref) const noexcept { map_.prefetch(ref); }
+    void prefetch_order(uint64_t ref) const noexcept {
+        if (const uint32_t* h = map_.peek_home(ref)) __builtin_prefetch(&orders_[*h]);
+    }
+
     // ---- queries ----------------------------------------------------------
 
     uint64_t hash() const { return hash_; }  // Version 1 level hash

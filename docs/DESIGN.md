@@ -564,10 +564,33 @@ times too slow, and so was the ratio's sign. Re-measured on mains power
 before anything was built on it. Rule kept since: no speed claim from this
 laptop on battery, and the baseline (Version 1's 59 ns) is checked first.
 
-Where the 20% could come back, if C2's wire-to-book budget needs it: store
-price, shares and side in the map slot as Version 1 does (one load for
-executions and cancels at the head), and prefetch the order node when the
-message is parsed, a stage before the book needs it.
+**Winning it back: a two-message lookahead.** The chain is per message, but
+the messages are known in advance, so the waits can overlap
+([`lookahead.hpp`](../include/fh/book/lookahead.hpp)): when message i+2
+arrives, its order map slot is prefetched; message i+1, whose slot has had
+a message's time to arrive, gets its order node prefetched; message i is
+applied. Messages are still applied one at a time and in order, only the
+hints run ahead, and a hint is a single look at the key's home slot (no
+probing), so a missed hint costs nothing and the book's instruction count,
+which the PerfGuard gate watches, does not change. On the M4, mains power
+([log](../results/v2/c0_lookahead_m4.txt)):
+
+| | 10 M-message sample | Full day |
+|---|---:|---:|
+| Version 1 FastBook | 43–49 ns | 100.6 ns |
+| FifoBook, applied as parsed | 55–56 ns | 119.4 ns (+19%) |
+| **FifoBook with lookahead** | **44 ns** | **102.2 ns (+2%)** |
+
+The book is identical: a test applies a feed both ways, with flushes at
+random points, and the level digest matches after every message and the
+queue-order hash at the end. In the receiver the lookahead runs only while
+the ring holds messages and is flushed the moment it is empty, so a quiet
+feed is never held back. Over loopback that kept up with the publisher at
+full speed (10.7–10.9 M msgs/s, no gaps) where the receiver without it fell
+behind and the kernel dropped packets, and at 2 M msgs/s it left p50
+unchanged (3.01 µs) and lowered p99 from 8.06 to 7.04 µs in all four rounds.
+Keeping the order's fields in the map slot, as Version 1 does, would remove
+one load more; the lookahead made that unnecessary.
 
 ## 16. Version 1.1: publishing the book over the network
 

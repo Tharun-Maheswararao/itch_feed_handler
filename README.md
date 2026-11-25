@@ -398,7 +398,7 @@ results: [DESIGN.md sections 15 and 17](docs/DESIGN.md#17-version-2-the-network-
 
 | Stage | What | Status |
 |---|---|---|
-| **C0** | order-level FIFO book (queue position at every level), zero heap allocations; about 20% slower than Version 1's aggregated book (66.8 vs 55.4 ns per message), measured and explained | ✅ |
+| **C0** | order-level FIFO book (queue position at every level), zero heap allocations; about 20% slower than Version 1's aggregated book when applied as parsed, and **within 2% of it on the full day with a two-message prefetch lookahead** (102.2 vs 100.6 ns per message) | ✅ |
 | **C1** | MoldUDP64 replay publisher: packets sent straight from the file mapping, lines A and B, fixed-rate or timestamp pacing, heartbeats, **seeded loss injection** (drops per line and on both, bursts, duplicates, reordering, dead line) | ✅ |
 | **C2** | receiver: one busy-polling thread arbitrates both lines (first copy of each sequence wins, duplicates and overlaps dropped, reorder buffer), wire-to-book timestamps with their source on every result | ✅ |
 | **C3** | gap recovery off the hot path: other line, then MoldUDP64 re-request, then **book snapshot** resync; retransmit server with retention, request caps and per-client rate limits; a 10-row loss test matrix with 3 seeds each in CI | ✅ |
