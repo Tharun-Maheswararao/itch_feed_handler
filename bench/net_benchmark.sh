@@ -42,7 +42,7 @@ net_run() {  # name transport rate [receiver args...] --- [publisher args...]
   echo "== $name"
   # A ceiling per run, so one stuck run cannot use up the whole job.
   OUT="$OUT/logs/$name" TRANSPORT=$transport RATE=$rate PUB_CPU=$PUB \
-    timeout -k 30 "${RUN_TIMEOUT:-1500}" bench/netns_feed.sh "$BUILD" "$FILE" "$GOLDEN" -- --json "$OUT/$name.json" --start-timeout-ms 180000 "$@" \
+    timeout -k 30 "${RUN_TIMEOUT:-1500}" bench/netns_feed.sh "$BUILD" "$FILE" "$GOLDEN" -- --json "$OUT/$name.json" --histogram "$OUT/$name.hist.csv" --start-timeout-ms 180000 "$@" \
     > "$OUT/logs/$name.txt" 2>&1 || echo "   FAILED (see $OUT/logs/$name.txt)"
   grep -E "^receiver:|wire to book|gaps [0-9]|^PASS|^FAIL" "$OUT/logs/$name/receiver.txt" | sed 's/^/   /' || true
 }

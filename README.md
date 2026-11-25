@@ -461,6 +461,12 @@ no hardware timestamping (`ethtool -T`: no PTP clock), so no row says
 copy mode, and the receiver's interface was set to one queue for the run
 so every feed packet reached the socket's queue.
 
+![Version 2 wire-to-book latency at each percentile, one host and two hosts](docs/v2_latency.png)
+
+The chart is drawn by [`scripts/plot_net.py`](scripts/plot_net.py) from the
+results directories; lines drawn through four percentiles only are dashed
+(runs from before the receiver saved full histograms).
+
 **The full Nasdaq day over the network** (M4, loopback, two lines, 2 M
 msgs/s, [log](results/v2/c2_full_day_loopback_m4.txt)): all 268,744,780
 messages delivered, **251 of 251 checkpoints and the final book match the

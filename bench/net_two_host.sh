@@ -127,7 +127,7 @@ for entry in "${PLAN[@]}"; do
   extra=()
   [ "$qhash" = 0 ] && extra=(--no-queue-hash)
   timeout -k 30 2400 "$BUILD/itch_receiver" "${lines[@]}" --golden "$GOLDEN" --retransmit "$PUB_IP:31003" --snapshot "$PUB_IP:31004" \
-    --cpu-rx "$RX" --cpu-book "$BOOK" --json "$OUT/$name.json" --start-timeout-ms 900000 --idle-timeout-ms 10000 \
+    --cpu-rx "$RX" --cpu-book "$BOOK" --json "$OUT/$name.json" --histogram "$OUT/$name.hist.csv" --start-timeout-ms 900000 --idle-timeout-ms 10000 \
     ${extra[@]+"${extra[@]}"} > "$OUT/logs/$name.txt" 2>&1 &
   pid=$!
   until grep -q "receiver ready" "$OUT/logs/$name.txt" 2>/dev/null; do

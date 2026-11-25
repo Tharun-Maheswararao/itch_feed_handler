@@ -15,6 +15,8 @@
 //   --snapshot-timeout-s N    one snapshot fetch, request to last byte (default 600)
 //   --sample-shift N      time 1 in 2^N book messages (default 4)
 //   --json FILE           also write the results as one JSON object (bench scripts)
+//   --histogram FILE      write the full wire-to-book histogram as CSV (bucket_lo_ns,bucket_hi_ns,count),
+//                         so charts are drawn from the distribution, not only its percentiles
 //   --no-queue-hash       at checkpoints check the level digest only (latency runs); the
 //                         final book's queue order is always checked
 //
@@ -61,7 +63,7 @@ void on_signal(int) { g_stop = true; }
 int main(int argc, char** argv) {
     net::UdpRxConfig udp;
     net::ReceiverConfig cfg;
-    std::string golden_path, json_path, transport = "udp";
+    std::string golden_path, json_path, hist_path, transport = "udp";
     struct {  // kernel-bypass options, used only by builds that have the path
         std::string xdp_if, dpdk_eal;
         int xdp_queue = 0, dpdk_port = 0;
@@ -101,6 +103,7 @@ int main(int argc, char** argv) {
             else if (a == "--max-request") cfg.recovery.max_request = static_cast<uint32_t>(std::stoul(val()));
             else if (a == "--transport") transport = val();
             else if (a == "--json") json_path = val();
+            else if (a == "--histogram") hist_path = val();
             else if (a == "--xdp-if") bp.xdp_if = val();
             else if (a == "--xdp-queue") bp.xdp_queue = std::stoi(val());
             else if (a == "--xdp-native") bp.xdp_native = true;
@@ -178,6 +181,17 @@ int main(int argc, char** argv) {
         std::signal(SIGTERM, on_signal);
         const auto rep = net::run_receiver(*rx, cfg, &g_stop);
         net::print_report(rep, stdout);
+        if (!hist_path.empty()) {
+            std::FILE* h = std::fopen(hist_path.c_str(), "w");
+            if (!h) throw std::runtime_error("cannot write " + hist_path);
+            std::fprintf(h, "bucket_lo_ns,bucket_hi_ns,count\n");
+            const auto& w = rep.wire_to_book_ns;
+            for (std::size_t i = 0; i < LatencyHistogram::kBuckets; ++i)
+                if (const uint64_t c = w.bucket_count(i))
+                    std::fprintf(h, "%llu,%llu,%llu\n", (unsigned long long)LatencyHistogram::lower_bound(i),
+                                 (unsigned long long)LatencyHistogram::upper_bound(i), (unsigned long long)c);
+            std::fclose(h);
+        }
         if (!json_path.empty()) {
             std::FILE* j = std::fopen(json_path.c_str(), "w");
             if (!j) throw std::runtime_error("cannot write " + json_path);

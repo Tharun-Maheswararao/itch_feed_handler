@@ -944,6 +944,14 @@ with the old 4 K ring). Re-request recovery took 1.2 ms at p50 on both paths.
 At full speed (6.4 and 12.4 M msgs/s sent) both paths fell behind, recovered
 by re-request and snapshot resync, and ended with a verified book.
 
+![Version 2 latency at each percentile](v2_latency.png)
+
+The chart puts each path's latency at every percentile on a "nines" axis,
+where tails differ ([`plot_net.py`](../scripts/plot_net.py)). The receiver
+saves its full histogram (`--histogram`); runs from before that have only
+p50, p90, p99 and p99.9, and their lines are drawn dashed through those
+four points.
+
 **Across two EC2 hosts** (`c7i.2xlarge` each, ENA, the VPC between them,
 lines unicast to two ports on the receiver;
 [summary](../results/v2/net2/c7i.2xlarge/SUMMARY.md)):
