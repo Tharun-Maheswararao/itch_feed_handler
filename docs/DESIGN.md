@@ -272,8 +272,10 @@ Version 1 itself.
    book thread could prefetch slot `i+4` while applying slot `i`.
 5. **Huge pages for the mapping** (`MAP_HUGETLB` with a tmpfs copy), and
    `mlock` so a run never touches the SSD.
-6. **Kernel-bypass input** (AF_XDP / DPDK) and a MoldUDP64 gap-fill path, to
-   turn this replay tool into a live feed handler.
+6. ~~**Kernel-bypass input** (AF_XDP / DPDK) and a MoldUDP64 gap-fill path, to
+   turn this replay tool into a live feed handler.~~ Done in Version 2
+   (section 17): MoldUDP64 on two lines with gap recovery, and AF_XDP and
+   DPDK receive paths, measured on EC2.
 7. **Per-stock sharding** across several book threads (locate mod N), one ring
    each, once a single book thread is the bottleneck.
 
