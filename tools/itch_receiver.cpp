@@ -19,6 +19,11 @@
 //                         so charts are drawn from the distribution, not only its percentiles
 //   --no-queue-hash       at checkpoints check the level digest only (latency runs); the
 //                         final book's queue order is always checked
+//   --stats FILE          live counters, one JSON line per interval ("-" for stdout): packets per
+//                         line, messages, rate, gaps (and whether one is open), re-requests,
+//                         snapshots, kernel drops, ring depth and that interval's wire-to-book
+//                         p50/p99/max; the last line ("final": true) has the run's totals
+//   --stats-interval-ms N default 1000
 //
 // Recovery (Stage C3):
 //   --retransmit HOST:PORT  --snapshot HOST:PORT
@@ -104,6 +109,8 @@ int main(int argc, char** argv) {
             else if (a == "--transport") transport = val();
             else if (a == "--json") json_path = val();
             else if (a == "--histogram") hist_path = val();
+            else if (a == "--stats") cfg.stats_path = val();
+            else if (a == "--stats-interval-ms") cfg.stats_interval = std::chrono::milliseconds(std::stol(val()));
             else if (a == "--xdp-if") bp.xdp_if = val();
             else if (a == "--xdp-queue") bp.xdp_queue = std::stoi(val());
             else if (a == "--xdp-native") bp.xdp_native = true;

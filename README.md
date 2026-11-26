@@ -514,6 +514,17 @@ build/itch_publisher data/12302019.NASDAQ_ITCH50 --line-a 127.0.0.1:31001 --line
   --seed 7 --drop-a 0.01 --drop-b 0.01 --drop-both 0.001 --drop-range 1000-1499:ab
 ```
 
+**Watching it run.** `--stats FILE` (or `-` for stdout) writes the
+receiver's live counters as one JSON line a second (`--stats-interval-ms`):
+packets per line, messages and the rate over the interval, the expected
+sequence, duplicates, gaps and whether one is open now, re-requests,
+snapshots, kernel drops, ring depth, and that interval's wire-to-book
+p50/p99/max. The last line (`"final": true`) carries the run's totals, the
+same numbers as the report. Each counter has one writer thread and is
+stored with relaxed atomics; the stats thread formats integers into a stack
+buffer and calls `write()`, so the zero-allocations check still holds with
+it on ([DESIGN §19.1](docs/DESIGN.md#191-live-counters)).
+
 On Linux, `sudo bench/netns_feed.sh build FILE GOLDEN` runs the same pair in
 two namespaces over multicast (`TRANSPORT=xdp` or `dpdk` with
 `-DFH_ENABLE_XDP=ON` / `-DFH_ENABLE_DPDK=ON`), and
@@ -582,7 +593,7 @@ curl -L -o data/12302019.NASDAQ_ITCH50.gz "https://emi.nasdaq.com/ITCH/Nasdaq%20
 | `bench/publish_overhead.sh FILE` | throughput and p99 with publishing off and on |
 | `feed_handler gen OUT --events N` | synthetic ITCH feed (used by CI) |
 | `itch_publisher FILE --line-a H:P --line-b H:P [--rate N] [loss options]` | Version 2: replay as MoldUDP64 on two lines, with retransmit and snapshot servers (`--retransmit-listen`, `--snapshot-listen`) |
-| `itch_receiver --line-a H:P --line-b H:P --golden FILE [--retransmit H:P --snapshot H:P]` | Version 2: receive, arbitrate, recover, verify against the golden file; `--transport xdp\|dpdk` on Linux |
+| `itch_receiver --line-a H:P --line-b H:P --golden FILE [--retransmit H:P --snapshot H:P]` | Version 2: receive, arbitrate, recover, verify against the golden file; `--transport xdp\|dpdk` on Linux; `--stats FILE` for live counters |
 | `micro_bench FILE` | parse-only, golden vs fast book, raw SPSC transfer |
 
 **Everything (benchmarks, CSVs and all five charts) from one command:**

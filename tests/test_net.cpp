@@ -188,6 +188,63 @@ TEST(Net, LineADiesMidRun) {
     EXPECT_EQ(o.rep.arb.packets[0], 3000u);
 }
 
+// Live counters: a line every interval while the run goes, each counter
+// never going backwards, and a final line with the report's totals.
+TEST(Net, LiveCountersTrackTheRun) {
+    char path[] = "/tmp/fh_stats_XXXXXX";
+    const int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    close(fd);
+    Scenario s;
+    s.pub.loss.seed = 5;
+    s.pub.loss.drop[0] = 0.01;
+    s.rx.stats_path = path;
+    s.rx.stats_interval = std::chrono::milliseconds(20);
+    const auto o = run(s);
+    expect_verified(o.rep);
+
+    auto field = [](const std::string& line, const std::string& key) -> long long {
+        const auto at = line.find("\"" + key + "\": ");
+        if (at == std::string::npos) return -1;
+        const std::string v = line.substr(at + key.size() + 4);
+        if (v.rfind("true", 0) == 0) return 1;
+        if (v.rfind("false", 0) == 0) return 0;
+        return std::stoll(v);
+    };
+    std::ifstream in(path);
+    std::vector<std::string> lines;
+    for (std::string l; std::getline(in, l);) lines.push_back(l);
+    std::remove(path);
+    ASSERT_GE(lines.size(), 3u);  // the run takes well over 3 intervals
+    const char* counters[] = {"t_ms", "packets_a", "packets_b", "messages", "book_msgs", "gaps", "lat_interval"};
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        ASSERT_EQ(lines[i].front(), '{');
+        ASSERT_EQ(lines[i].back(), '}');
+        EXPECT_EQ(field(lines[i], "final"), i + 1 == lines.size() ? 1 : 0);
+        for (const char* c : counters) {
+            ASSERT_GE(field(lines[i], c), 0) << c;
+            if (i) {
+                EXPECT_GE(field(lines[i], c), field(lines[i - 1], c)) << c << " went down at line " << i;
+            }
+        }
+    }
+    const std::string& last = lines.back();
+    const auto& r = o.rep;
+    EXPECT_EQ(field(last, "messages"), (long long)r.messages);
+    EXPECT_EQ(field(last, "book_msgs"), (long long)r.book_msgs);
+    EXPECT_EQ(field(last, "packets_a"), (long long)r.arb.packets[0]);
+    EXPECT_EQ(field(last, "packets_b"), (long long)r.arb.packets[1]);
+    EXPECT_EQ(field(last, "duplicates"), (long long)r.arb.duplicates);
+    EXPECT_EQ(field(last, "gaps"), (long long)r.arb.gaps);
+    EXPECT_EQ(field(last, "gap_open"), 0);
+    EXPECT_EQ(field(last, "ring_depth"), 0);
+    EXPECT_GT(field(last, "lat_interval"), 0);
+    // Some line in the middle saw messages flowing.
+    bool flowing = false;
+    for (std::size_t i = 0; i + 1 < lines.size(); ++i) flowing |= field(lines[i], "msgs_per_sec") > 0;
+    EXPECT_TRUE(flowing);
+}
+
 // Line A drops 2%, both lines duplicate and reorder: still each message once.
 TEST(Net, LinesFillEachOthersGaps) {
     Scenario s;

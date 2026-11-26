@@ -38,6 +38,10 @@ struct ReceiverConfig {
     bool verify_queue_order = true;
     recovery::RecoveryConfig recovery;     // gap recovery (Stage C3); off when no server is given
     std::string capture_path;              // write delivered messages in ITCH file framing
+    // Live counters (live_stats.hpp): one JSON line per interval to this
+    // file ("-" for stdout), plus a final line with the run's totals.
+    std::string stats_path;
+    std::chrono::milliseconds stats_interval{1'000};
     uint32_t sample_shift = 4;             // time 1 in 16 book messages
     std::chrono::milliseconds start_timeout{10'000};  // give up if no packet arrives
     std::chrono::milliseconds idle_timeout{3'000};    // give up after this long with no packet

@@ -1139,3 +1139,53 @@ Checked on Linux: the same build on both sides passes (every metric within
 slower than base's median). That machine's clock steps every 41.67 ns, so
 its p50 could not move; EC2's x86 counter has nanosecond resolution.
 
+---
+
+## 19. Production hardening
+
+### 19.1 Live counters
+
+A feed handler is watched while it runs, not only read about afterwards.
+`itch_receiver --stats FILE` writes one JSON line per interval (default one
+second, `--stats-interval-ms`; `-` writes to stdout):
+
+```json
+{"t_ms": 1487, "final": true, "packets_a": 14165, "packets_b": 14311, "packets_recovered": 0,
+ "messages": 607078, "book_msgs": 578571, "msgs_per_sec": 408256, "expected": 607079,
+ "duplicates": 14163, "gaps": 0, "gap_open": false, "gap_requests": 0, "snapshots_loaded": 0,
+ "overflow": 0, "kernel_drops": 0, "ring_depth": 0, "lat_interval": 3, "lat_samples": 6434,
+ "p50_ns": 2015, "p99_ns": 4031, "max_ns": 328000}
+```
+
+([`live_stats.hpp`](../include/fh/net/live_stats.hpp)) The rules that keep
+it off the hot path:
+
+- **One writer per field.** The receiver thread owns the packet, message,
+  gap and recovery counters; the book thread owns the book count and the
+  latency. Each group sits on its own cache lines, so the two hot threads
+  never write the same line. They publish with relaxed stores, a dozen after
+  each receive batch; nothing waits on a lock.
+- **Expensive counters less often.** Kernel drops cost a system call on the
+  AF_XDP and DPDK paths (`XDP_STATISTICS`, `rte_eth_stats_get`), so they go
+  out every 1,024 batches and while idle, not every batch. The ring depth is
+  read by the stats thread itself from the ring's published indices.
+- **Latency per interval.** The book thread records each sampled message
+  into a second histogram; when a sampled message finds the interval over,
+  it publishes that histogram's p50, p99, max and sample count and starts a
+  new one. The five fields are replaced under a sequence counter (stored
+  with release, read with acquire and checked twice, so ThreadSanitizer can
+  follow it without fences), so a line never mixes two intervals. A quiet
+  feed publishes nothing new; `lat_interval` says which interval a line
+  shows.
+- **No allocation.** The stats thread formats integers only, because
+  floating-point `printf` may allocate in some C libraries, into a stack
+  buffer and calls `write()`. The heap-allocations-after-warmup check counts
+  every thread, so it covers the stats thread too: a run with `--stats` on
+  still reports 0.
+- **A final line with the totals.** After the receiver and book threads stop,
+  the main thread publishes once more and writes `"final": true`. Its
+  counters equal the report's (`msgs_per_sec` there is the whole run's
+  average). `Net.LiveCountersTrackTheRun` checks that: lines every 20 ms
+  during a run with loss, every counter non-decreasing, and the last line
+  equal to the report.
+

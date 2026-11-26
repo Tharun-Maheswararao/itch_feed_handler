@@ -1,11 +1,15 @@
 #include "fh/net/receiver.hpp"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <memory>
 #include <thread>
 
 #include "fh/book/apply.hpp"
 #include "fh/book/fifo_book.hpp"
 #include "fh/book/lookahead.hpp"
+#include "fh/net/live_stats.hpp"
 #include "fh/net/udp.hpp"
 #include "fh/queue/spsc_queue.hpp"
 #include "fh/recovery/snapshot.hpp"
@@ -83,11 +87,42 @@ struct BookResult {
     LatencyHistogram latency;
 };
 
+// Live latency on the book thread: a second histogram for the current
+// interval, published and restarted when a sampled message finds the
+// interval over (so a quiet feed publishes nothing new, and finish() sends
+// the last part).
+struct LiveLatency {
+    LiveCounters* live = nullptr;
+    uint64_t interval_ns = 0, end_ns = 0;
+    LatencyHistogram h;
+
+    void record(uint64_t now, uint64_t d, uint64_t n) noexcept {
+        h.record(d);
+        if (!end_ns) end_ns = now + interval_ns;
+        if (now >= end_ns) {
+            finish(n);
+            end_ns = now + interval_ns;
+        }
+    }
+    void finish(uint64_t n) noexcept {
+        LiveCounters::put(live->book.book_msgs, n);
+        if (!h.count()) return;
+        live->publish_latency(h.count(), h.percentile(0.5), h.percentile(0.99), h.max());
+        h = LatencyHistogram{};
+    }
+};
+
 void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, recovery::RecoveryClient* rec,
-               BookResult& r) {
+               LiveCounters* live, BookResult& r) {
     pin_current_thread(cfg.cpu_book);
     const golden::File* g = cfg.golden;
     uint64_t n = 0, digest = 0;
+    std::unique_ptr<LiveLatency> ll;  // allocated here, before the first message
+    if (live) {
+        ll = std::make_unique<LiveLatency>();
+        ll->live = live;
+        ll->interval_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(cfg.stats_interval).count());
+    }
     std::size_t next = 0;
     auto check = [&] {
         const golden::Checkpoint& want = g->checkpoints[next];
@@ -102,7 +137,9 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
         ++n;
         if (m.flags & kMsgSampled) {
             const uint64_t now = realtime_ns();
-            r.latency.record(now > m.stamp ? now - m.stamp : 0);
+            const uint64_t d = now > m.stamp ? now - m.stamp : 0;
+            r.latency.record(d);
+            if (ll) ll->record(now, d, n);
         }
         if (g && n % g->every == 0 && next < g->checkpoints.size()) check();
     };
@@ -145,6 +182,7 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
         la.push(m);
     }
     r.book_msgs = n;
+    if (ll) ll->finish(n);
     if (g) {
         r.checkpoints = g->checkpoints.size();
         r.final_match = golden::Checkpoint{n, digest, book.order_hash()} == g->final;
@@ -188,14 +226,57 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     auto recovered = std::make_unique<recovery::Recovered>();
     RxSink sink(*ring, cfg.sample_shift, capture);
     auto arbiter = std::make_unique<arb::Arbiter<RxSink>>(sink, cfg.arb);
+    // Live counters and the thread that writes them out.
+    std::unique_ptr<LiveCounters> live;
+    int stats_fd = -1;
+    std::atomic<bool> stats_stop{false};
+    std::thread stats_thread;
+    const auto t0 = clk::now();
+    auto snapshot_now = [&](bool final) {
+        LiveSnapshot s = live->read();
+        s.t_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(clk::now() - t0).count());
+        s.ring_depth = ring->size_approx();
+        s.final = final;
+        return s;
+    };
+    auto write_line = [&](const LiveSnapshot& s, uint64_t prev_msgs, uint64_t prev_ms) {
+        char buf[1024];
+        const uint64_t dt = s.t_ms - prev_ms;
+        const uint64_t rate = dt ? (s.messages - prev_msgs) * 1000 / dt : 0;
+        const std::size_t len = format_json(s, rate, buf, sizeof buf);
+        for (std::size_t off = 0; off < len;) {
+            const ssize_t w = ::write(stats_fd, buf + off, len - off);
+            if (w <= 0) break;
+            off += static_cast<std::size_t>(w);
+        }
+    };
+    if (!cfg.stats_path.empty()) {
+        stats_fd = cfg.stats_path == "-" ? 1 : ::open(cfg.stats_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (stats_fd < 0) throw std::runtime_error("cannot write " + cfg.stats_path);
+        live = std::make_unique<LiveCounters>();
+        stats_thread = std::thread([&] {
+            uint64_t prev_msgs = 0, prev_ms = 0;
+            auto next = clk::now() + cfg.stats_interval;
+            while (!stats_stop.load(std::memory_order_relaxed)) {
+                if (clk::now() < next) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    continue;
+                }
+                next += cfg.stats_interval;
+                const LiveSnapshot s = snapshot_now(false);
+                write_line(s, prev_msgs, prev_ms);
+                prev_msgs = s.messages;
+                prev_ms = s.t_ms;
+            }
+        });
+    }
     BookResult br;
-    std::thread book_thread([&] { book_loop(*ring, *book, cfg, rec.get(), br); });
+    std::thread book_thread([&] { book_loop(*ring, *book, cfg, rec.get(), live.get(), br); });
 
     pin_current_thread(cfg.cpu_rx);
     const int64_t sys0 = system_udp_buffer_drops();
     constexpr int kBatch = 64;
     RxPacket pk[kBatch];
-    const auto t0 = clk::now();
     auto last_packet = t0;
     auto first_packet = t0;
     bool any = false, warm = false;
@@ -205,6 +286,26 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
         std::chrono::duration_cast<std::chrono::nanoseconds>(cfg.recovery.gap_timeout).count());
     uint64_t requested_to = 0, published_expected = 0;
     uint64_t gap_seen_ns = 0;  // when this thread first saw the current gap (0 = no gap)
+    uint32_t live_batches = 0;
+    // The receiver thread's live counters: a dozen relaxed stores after each
+    // batch. Kernel drops cost a system call on some paths (AF_XDP, DPDK),
+    // so they go out every 1024 batches and when idle.
+    auto publish_live = [&](bool with_drops) {
+        using L = LiveCounters;
+        const arb::ArbStats& a = arbiter->stats();
+        L::put(live->rx.packets_a, a.packets[0]);
+        L::put(live->rx.packets_b, a.packets[1]);
+        L::put(live->rx.packets_recovered, a.packets[2]);
+        L::put(live->rx.messages, sink.parse.messages);
+        L::put(live->rx.duplicates, a.duplicates);
+        L::put(live->rx.gaps, a.gaps);
+        L::put(live->rx.gap_open, arbiter->in_gap() ? 1 : 0);
+        L::put(live->rx.expected, arbiter->expected());
+        L::put(live->rx.overflow, a.overflow);
+        L::put(live->rx.gap_requests, rep.gap_requests);
+        L::put(live->rx.snapshots_loaded, rep.snapshots_loaded);
+        if (with_drops) L::put(live->rx.kernel_drops, path.drops());
+    };
     auto request_time = t0;
     if (cfg.ready) cfg.ready->store(true, std::memory_order_release);
     if (cfg.announce_ready) {
@@ -277,6 +378,7 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
         }
 
         if (progress) {
+            if (live) publish_live(++live_batches % 1024 == 0);
             if (!any) first_packet = clk::now();
             any = true;
             idle_polls = 0;
@@ -297,6 +399,7 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
         }
         // Reading the clock costs more than a poll: only when idle a while.
         if (++idle_polls % 256 == 0) {
+            if (live && idle_polls % 65536 == 0) publish_live(true);
             const auto now = clk::now();
             if (!any && now - t0 > cfg.start_timeout) {
                 rep.stop_reason = "no packet arrived";
@@ -337,6 +440,15 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     rep.seconds = std::chrono::duration<double>(clk::now() - t0).count();
     rep.active_seconds = any ? std::chrono::duration<double>(clk::now() - first_packet).count() : 0;
     if (capture) std::fclose(capture);
+    if (live) {
+        // Every thread that writes the counters has stopped: the last line
+        // carries the run's totals, the same numbers as the report.
+        stats_stop.store(true, std::memory_order_relaxed);
+        stats_thread.join();
+        publish_live(true);
+        write_line(snapshot_now(true), 0, 0);
+        if (stats_fd != 1) ::close(stats_fd);
+    }
 
     const int64_t sys1 = system_udp_buffer_drops();
     rep.system_drops = sys0 >= 0 && sys1 >= 0 ? sys1 - sys0 : -1;
