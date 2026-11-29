@@ -368,19 +368,20 @@ received 59 snapshots, missed 0 (sequence gaps after the first), 145 bytes mean;
 * publishing does not change what the book computes: the per-message hash
   chain is identical with a publisher and subscriber active
 
-Cost to the pipeline, pinned on a `c7i.2xlarge`, publishing off vs on,
-alternated, 6 runs each ([summary](results/publish/c7i.2xlarge/SUMMARY.md)):
+Cost to the pipeline, pinned on a `c7i.2xlarge`, four setups alternated,
+6 runs each ([summary](results/publish/c7i.2xlarge/SUMMARY.md)):
 
-| | Off | On |
-|---|---:|---:|
-| unpaced throughput | 8.12 M msgs/s | 8.06 M msgs/s (inside the run-to-run spread) |
-| paced 2 M/s, p50 | 0.45 µs | 0.45 µs |
-| paced 2 M/s, p99 | 3.04 µs | 3.25 µs (+0.2 µs) |
-| snapshots missed by the subscriber | | 0 of 761 |
+| Paced at 2 M msgs/s | Off | Snapshot only | On | On, publisher and subscriber pinned away |
+|---|---:|---:|---:|---:|
+| p50 | 0.45 µs | 0.46 µs | 0.46 µs | 0.47 µs |
+| p99, median (range) | 2.61 µs (2.6–2.7) | 2.61 µs (2.5–2.9) | 2.51 µs (2.5–2.6) | 2.64 µs (2.5–2.7) |
+| p99.9 | 8.21 µs | 8.32 µs | 8.11 µs | 8.11 µs |
 
-Free in throughput and at the median; about 0.2 µs at p99, most likely the
-two extra unpinned threads (publisher and subscriber) landing on the book
-core's hyperthread sibling on this 4-core host
+Unpaced, publishing on gives 8.35 M msgs/s against 8.43 M off (−0.9%;
+the ranges just touch). The subscriber missed 0 of 761 snapshots. **No
+latency cost could be measured**: every setup's p99 lies inside the others'
+ranges. An earlier run had shown +0.2 µs at p99 with publishing on; it did
+not repeat with the same method
 ([analysis](docs/DESIGN.md#16-version-11-publishing-the-book-over-the-network)).
 
 This is a monitoring and distribution side channel (dashboards, research, a

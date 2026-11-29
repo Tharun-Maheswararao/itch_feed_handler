@@ -691,8 +691,8 @@ on every read.
 Pinned, on a `c7i.2xlarge` (Xeon Platinum 8488C, 4 cores / 8 threads,
 gcc 13), parser on CPU 1 and book on CPU 2, replay to 10:00:00, off and on
 alternated (off, on, on, off), 6 runs each, a Python subscriber connected in
-every "on" run ([summary](../results/publish/c7i.2xlarge/SUMMARY.md),
-[workflow run](https://github.com/Tharun-Maheswararao/itch_feed_handler/actions/runs/42064908537)):
+every "on" run (the first run, [workflow run](https://github.com/Tharun-Maheswararao/itch_feed_handler/actions/runs/42064908537);
+its summary is in the repository history, the file now holds the rerun below):
 
 | | Publishing off | Publishing on | Difference |
 |---|---:|---:|---:|
@@ -704,10 +704,10 @@ every "on" run ([summary](../results/publish/c7i.2xlarge/SUMMARY.md),
 | message size | | 148 bytes | |
 | publisher send to subscriber receive, median | | 424–614 µs (Python) | |
 
-So publishing is free in throughput and at the median, and costs about
-0.2 µs at p99: small, but in five of six runs above every "off" run, so it is
-real, not noise. Two things change when publishing is on, and this run
-cannot separate them:
+So in that run publishing was free in throughput and at the median, and
+cost about 0.2 µs at p99: small, but in five of six runs above every "off"
+run, so it looked real, not noise. Two things change when publishing is on,
+and that run could not separate them:
 
 1. **The book thread writes the snapshot** (top five levels per side, a
    296-byte seqlock store) every 4096 messages. With publishing off it does
@@ -720,16 +720,38 @@ cannot separate them:
    thread's core (CPUs 5 and 6), where it competes for the same execution
    units and L1/L2 caches. This is the more likely cause.
 
-The experiment that separates them is now part of
+The experiment that separates them is part of
 [`bench/publish_overhead.sh`](../bench/publish_overhead.sh) (benchmark
 workflow `mode=publish`): at the paced rate it alternates four setups, off,
 snapshot only (`--view AAPL --no-draw`: the snapshot is written, no
 publisher), on, and on with the publisher (`--publish-cpu`) and the
 subscriber pinned to the one physical core the pipeline does not use. If
-"pinned away" matches "off", the cost was thread placement; if "snapshot
-only" matches "on", it was the snapshot writes. Not yet run on EC2. For a production setup the rule is the same as
-for any helper thread: give it its own physical core, away from the hot
-path's siblings.
+"pinned away" matched "off", the cost was thread placement; if "snapshot
+only" matched "on", it was the snapshot writes.
+
+It ran on EC2 on 29 November 2026 (same instance type, 6 runs of each
+setup, [workflow run](https://github.com/Tharun-Maheswararao/itch_feed_handler/actions/runs/46222582630)),
+and **the 0.2 µs did not repeat**:
+
+| Paced at 2 M msgs/s | Off | Snapshot only | On | On, pinned away |
+|---|---:|---:|---:|---:|
+| p50 | 0.45 µs | 0.46 µs | 0.46 µs | 0.47 µs |
+| p99, median (range) | 2.61 µs (2.6–2.7) | 2.61 µs (2.5–2.9) | 2.51 µs (2.5–2.6) | 2.64 µs (2.5–2.7) |
+| p99.9 | 8.21 µs | 8.32 µs | 8.11 µs | 8.11 µs |
+| publisher send to subscriber receive, median | | | 375–575 µs | 201 µs |
+
+Every setup's p99 lies inside the others' ranges, and "on" was, if
+anything, the lowest. So neither explanation is confirmed, because there
+is no longer a difference to explain: whatever the earlier run measured was
+below what this host resolves from one day to the next. (Every setup is
+also about 0.4 µs faster at p99 than in the earlier run, a different
+instance on a newer kernel: the day-to-day spread is larger than the
+effect.) Unpaced throughput is 8.43 M msgs/s off and 8.35 M on (−0.9%,
+ranges 8.40–8.50 and 8.28–8.41), a small cost that may be real. The one
+clear difference is on the subscriber side: pinned to a core of its own,
+the Python subscriber receives each snapshot in 201 µs instead of 375–575
+µs. For a production setup the rule stays the same as for any helper
+thread: give it its own physical core, away from the hot path's siblings.
 
 On the M4 laptop (unpinned, on battery,
 [summary](../results/publish/m4/SUMMARY.md)) throughput and p50 also showed

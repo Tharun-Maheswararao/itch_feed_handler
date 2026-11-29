@@ -1,36 +1,36 @@
 CPU      Intel(R) Xeon(R) Platinum 8488C (4 physical / 8 logical cores)
-OS       Linux 7.0.0-1014-aws x86_64
+OS       Linux 7.0.0-1018-aws x86_64
 Compiler gcc 13.3.0
 Flags    -O3 -DNDEBUG -Wall -Wextra -Wpedantic -march=native [Release]
-Clock    rdtsc @ 2399.992 MHz (0.42 ns per tick, measured resolution 13.33 ns)
+Clock    rdtsc @ 2400.000 MHz (0.42 ns per tick, measured resolution 13.33 ns)
 file     data/12302019.NASDAQ_ITCH50 (8.25 GB)
 stream cut at 10:00:00: 1.24 of 8.25 GB
 queue    spsc (this repo), capacity 16384 slots
 publish  AAPL on tcp://127.0.0.1:5571 every 100 ms (ZeroMQ PUB, Protobuf)
-warmup 1 done: 4.69 s
-Run 1 [unpaced_on]  latency sampled 1/16  wall 4.695 s   8.42 M file msgs/s   8.10 M book msgs/s
-  book msgs 38033272   timed 2381738   mean book update 149.0 ns   ring depth at samples p50 16384 p99 16384 max 16384
+warmup 1 done: 4.58 s
+Run 1 [unpaced_on]  latency sampled 1/16  wall 4.570 s   8.65 M file msgs/s   8.32 M book msgs/s
+  book msgs 38033272   timed 2381738   mean book update 145.7 ns   ring depth at samples p50 16384 p99 16384 max 16384
   latency         p50        p90        p99       p999        max       mean
-  total       2.08 ms    2.29 ms    2.57 ms    4.15 ms    4.43 ms    2.02 ms
-  queue       2.08 ms    2.29 ms    2.57 ms    4.15 ms    4.43 ms    2.02 ms
-  book         143 ns     273 ns     466 ns     693 ns   25.87 us     149 ns
+  total       2.08 ms    2.18 ms    2.46 ms    3.93 ms    4.12 ms    1.97 ms
+  queue       2.08 ms    2.18 ms    2.46 ms    3.93 ms    4.12 ms    1.97 ms
+  book         143 ns     260 ns     420 ns     626 ns   27.42 us     146 ns
   book: adds 17501224  exec 670785  cancel 893193  delete 15344495  replace 3614669  live 1663112  peak 1716981  unknown_ref 0  overfill 0
-Run 2 [unpaced_on]  latency sampled 1/16  wall 4.678 s   8.45 M file msgs/s   8.13 M book msgs/s
-  book msgs 38033272   timed 2381738   mean book update 148.3 ns   ring depth at samples p50 16384 p99 16384 max 16384
+Run 2 [unpaced_on]  latency sampled 1/16  wall 4.562 s   8.66 M file msgs/s   8.34 M book msgs/s
+  book msgs 38033272   timed 2381738   mean book update 145.9 ns   ring depth at samples p50 16384 p99 16384 max 16384
   latency         p50        p90        p99       p999        max       mean
-  total       2.08 ms    2.24 ms    2.57 ms    4.15 ms    4.24 ms    2.01 ms
-  queue       2.08 ms    2.24 ms    2.57 ms    4.15 ms    4.24 ms    2.01 ms
-  book         140 ns     273 ns     466 ns     680 ns   68.35 us     148 ns
+  total       2.02 ms    2.18 ms    2.46 ms    3.82 ms    4.13 ms    1.96 ms
+  queue       2.02 ms    2.18 ms    2.46 ms    3.82 ms    4.13 ms    1.96 ms
+  book         143 ns     260 ns     420 ns     626 ns   34.00 us     146 ns
   book: adds 17501224  exec 670785  cancel 893193  delete 15344495  replace 3614669  live 1663112  peak 1716981  unknown_ref 0  overfill 0
-Run 3 [unpaced_on]  latency sampled 1/16  wall 4.697 s   8.41 M file msgs/s   8.10 M book msgs/s
-  book msgs 38033272   timed 2381738   mean book update 149.0 ns   ring depth at samples p50 16384 p99 16384 max 16384
+Run 3 [unpaced_on]  latency sampled 1/16  wall 4.591 s   8.61 M file msgs/s   8.28 M book msgs/s
+  book msgs 38033272   timed 2381738   mean book update 146.5 ns   ring depth at samples p50 16384 p99 16384 max 16384
   latency         p50        p90        p99       p999        max       mean
-  total       2.13 ms    2.29 ms    2.57 ms    4.15 ms    4.26 ms    2.02 ms
-  queue       2.13 ms    2.29 ms    2.57 ms    4.15 ms    4.26 ms    2.02 ms
-  book         143 ns     273 ns     480 ns     693 ns   22.10 us     149 ns
+  total       2.08 ms    2.18 ms    2.46 ms    3.93 ms    4.07 ms    1.98 ms
+  queue       2.08 ms    2.18 ms    2.46 ms    3.93 ms    4.07 ms    1.98 ms
+  book         146 ns     260 ns     420 ns     626 ns   14.26 us     146 ns
   book: adds 17501224  exec 670785  cancel 893193  delete 15344495  replace 3614669  live 1663112  peak 1716981  unknown_ref 0  overfill 0
 
-publisher: 189 snapshots sent, 0 reads skipped as unchanged, 190 reads; last message 147 bytes, mean 148 bytes
+publisher: 184 snapshots sent, 0 reads skipped as unchanged, 185 reads; last message 147 bytes, mean 148 bytes
 
 median run by throughput: run 1
 Message mix (39513963 messages, 1.24 GB)

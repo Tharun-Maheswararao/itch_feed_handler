@@ -41,6 +41,10 @@ if [[ "$(uname)" == "Linux" ]]; then
 else
   echo "== $(uname): no thread pinning; tail latency is not comparable run to run"
 fi
+# Start from an empty results directory: the summary reads every run and log
+# it finds, and files left by an earlier run (a mode since renamed, a higher
+# RUNS) would be counted with this one.
+rm -rf "$RESULTS"/unpaced_* "$RESULTS"/paced_* "$RESULTS/logs" "$RESULTS/SUMMARY.md"
 mkdir -p "$RESULTS/logs"
 
 # The core the "pinned" variant puts the publisher and subscriber on: a
