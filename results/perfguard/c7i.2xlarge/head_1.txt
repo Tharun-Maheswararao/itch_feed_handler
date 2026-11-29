@@ -1,0 +1,22 @@
+perfguard: perfguard_10M.itch, 10000000 messages (1000000 warmup, untimed)
+  timer lfence+rdtsc / rdtscp+lfence, 2.400 GHz, resolution 15.00 ns, empty pair median 23.3 ns (min 20.8, p99 25.0): subtracted
+  cpu Intel(R) Xeon(R) Platinum 8488C, pinned: 1
+
+  run   p50    p90    p99   p99.9  p99.99      max   (ns)   allocs  faults  ns/msg timed  untimed
+    1   143    360    853    1680    9173     166925             0       0         238.6    118.7
+    2   143    366    880    1706    9173     163719             0       0         241.4    119.8
+    3   143    340    773    1493    8960     166015             0       0         229.4    111.8
+
+  median of runs           median        min        max   spread
+  p50_ns                    142.9      142.9      142.9     0.0%
+  p90_ns                    359.6      339.6      366.3     7.4%
+  p99_ns                    852.9      772.9      879.6    12.5%
+  p999_ns                  1679.6     1492.9     1706.3    12.7%
+  p9999_ns                 9172.9     8959.6     9172.9     2.3%
+  max_ns                 166015.3   163718.6   166925.3     1.9%
+  mean_ns                   178.8      169.7      181.7     6.7%
+  timed_ns_per_msg          238.6      229.4      241.4     5.0%
+  untimed_ns_per_msg        118.7      111.8      119.8     6.8%
+
+  wrote results/perfguard/c7i.2xlarge/head_1.json
+PASS: zero heap allocations after warmup in all 3 runs

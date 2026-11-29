@@ -1170,6 +1170,28 @@ Checked on Linux: the same build on both sides passes (every metric within
 slower than base's median). That machine's clock steps every 41.67 ns, so
 its p50 could not move; EC2's x86 counter has nanosecond resolution.
 
+**On EC2** (`c7i.2xlarge`, CPU 1, 4 rounds of 3 runs per build,
+[run](https://github.com/Tharun-Maheswararao/itch_feed_handler/actions/runs/46228551076),
+[summary](../results/perfguard/c7i.2xlarge/SUMMARY.md)), Version 2.0 as base
+against `main` on 29 November 2026 as head:
+
+| Metric | v2.0 | main | Change | Head runs slower than base's median |
+|---|---:|---:|---:|---:|
+| ns per book message, untimed | 125.7 ns | 110.4 ns | **−12.1%** | 0% |
+| p50 | 159.6 ns | 139.6 ns | −12.5% | 0% |
+| p99 | 906.3 ns | 779.6 ns | −14.0% | 0% |
+| p99.9 | 1,692.9 ns | 1,519.6 ns | −10.2% | 8% |
+| p99.99 (reported only) | 9,812.9 ns | 8,959.6 ns | −8.7% | 0% |
+
+PASS, and not by a hair: every head run beat base's median on time per
+message, p50 and p99. `perfguard run` applies each message as it is parsed,
+without the receiver's prefetch lookahead, so the gain comes from the other
+book changes since v2.0, most likely the huge pages (§10 item 5), which
+gave a similar 10% in Docker. The self-test in the same run
+([summary](../results/perfguard/c7i.2xlarge/self_test/SUMMARY.md)) failed
+as it must: the slowed build at +13.3% per message and +9.6% at p50, every
+one of its runs slower than base's median.
+
 ---
 
 ## 19. Production hardening

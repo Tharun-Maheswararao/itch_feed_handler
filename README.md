@@ -675,7 +675,10 @@ same code count exactly the same 2,477,350,899 instructions), so unlike
 timings they can gate on a shared runner; a deliberately slowed build
 (`-DFH_INJECT_SLOW_BOOK=ON`, +38.5%) must fail it. A second gate fails any heap allocation after warmup
 (`perfguard run`), and a timing gate compares two commits on a pinned EC2
-core, alternating base and head (benchmark workflow `mode=perfguard`). The input is fetched from Nasdaq's public file and
+core, alternating base and head (benchmark workflow `mode=perfguard`; v2.0
+against today's `main`: **12% less time per book message**, p99 −14%, and a
+deliberately slowed build fails it,
+[summary](results/perfguard/c7i.2xlarge/SUMMARY.md)). The input is fetched from Nasdaq's public file and
 checked against a pinned SHA-256, never stored in the repository
 ([`bench/perfguard_slice.sh`](bench/perfguard_slice.sh),
 [DESIGN.md section 18](docs/DESIGN.md#18-perfguard-performance-gates-in-ci)).

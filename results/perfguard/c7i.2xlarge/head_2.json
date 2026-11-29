@@ -1,0 +1,24 @@
+{
+  "schema": "perfguard-run-v1",
+  "input": {"path": "perfguard_10M.itch", "bytes": 339662945, "messages": 10000000, "warmup": 1000000},
+  "host": {"cpu": "Intel(R) Xeon(R) Platinum 8488C", "os": "Linux 7.0.0-1018-aws x86_64", "compiler": "gcc 13.3.0", "flags": "-O3 -DNDEBUG -Wall -Wextra -Wpedantic -march=native", "pinned_cpu": 1},
+  "timer": {"name": "lfence+rdtsc / rdtscp+lfence", "hz": 2399996085, "resolution_ns": 15.000, "overhead_median_ns": 23.333, "overhead_min_ns": 20.833, "overhead_p99_ns": 25.000},
+  "allocs_after_warmup_max": 0,
+  "minor_faults_max": 0,
+  "summary": {
+    "p50_ns": {"median": 142.917, "min": 139.584, "max": 142.917, "spread": 0.02332},
+    "p90_ns": {"median": 339.584, "min": 339.584, "max": 346.251, "spread": 0.01963},
+    "p99_ns": {"median": 786.251, "min": 772.918, "max": 812.918, "spread": 0.05087},
+    "p999_ns": {"median": 1572.919, "min": 1519.586, "max": 1599.586, "spread": 0.05086},
+    "p9999_ns": {"median": 8959.598, "min": 8959.598, "max": 8959.598, "spread": 0.00000},
+    "max_ns": {"median": 164952.769, "min": 161021.929, "max": 170016.111, "spread": 0.05453},
+    "mean_ns": {"median": 170.555, "min": 169.516, "max": 173.648, "spread": 0.02423},
+    "timed_ns_per_msg": {"median": 230.281, "min": 229.419, "max": 233.364, "spread": 0.01713},
+    "untimed_ns_per_msg": {"median": 111.015, "min": 109.852, "max": 111.834, "spread": 0.01786}
+  },
+  "runs": [
+    {"p50_ns": 139.584, "p90_ns": 339.584, "p99_ns": 772.918, "p999_ns": 1519.586, "p9999_ns": 8959.598, "max_ns": 170016.111, "mean_ns": 169.516, "book_msgs": 7897820, "allocs_warmup": 6, "allocs_measured": 0, "minor_faults": 0, "timed_ns_per_msg": 229.419, "untimed_ns_per_msg": 111.015},
+    {"p50_ns": 142.917, "p90_ns": 346.251, "p99_ns": 812.918, "p999_ns": 1599.586, "p9999_ns": 8959.598, "max_ns": 164952.769, "mean_ns": 173.648, "book_msgs": 7897820, "allocs_warmup": 6, "allocs_measured": 0, "minor_faults": 0, "timed_ns_per_msg": 233.364, "untimed_ns_per_msg": 109.852},
+    {"p50_ns": 142.917, "p90_ns": 339.584, "p99_ns": 786.251, "p999_ns": 1572.919, "p9999_ns": 8959.598, "max_ns": 161021.929, "mean_ns": 170.555, "book_msgs": 7897820, "allocs_warmup": 6, "allocs_measured": 0, "minor_faults": 0, "timed_ns_per_msg": 230.281, "untimed_ns_per_msg": 111.834}
+  ]
+}
