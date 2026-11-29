@@ -256,6 +256,141 @@ TEST(Net, LinesFillEachOthersGaps) {
     expect_verified(o.rep);
 }
 
+// ---- Sessions: day after day, and a restart in the middle of one ------------------
+
+// Two trading days back to back, each its own MoldUDP64 session. The
+// receiver follows into day 2 after day 1's end of session: sequence numbers
+// restart, the book is checked and cleared at the change, and both days
+// match the golden file in full. Day 2 has loss on line A, which line B
+// fills, so gap handling works after the reset too.
+TEST(Sessions, FollowsTheNextDaysSession) {
+    net::UdpRxConfig u;
+    u.line[0] = u.line[1] = "127.0.0.1:0";
+    net::UdpRx rx(u);
+    const auto& f = feed();
+    mold::PublisherConfig day[2];
+    for (int d = 0; d < 2; ++d) {
+        day[d].session = mold::Session::from(d == 0 ? "NETTEST001" : "NETTEST002");
+        day[d].rate = test_rate();
+        for (int l = 0; l < 2; ++l) day[d].line[l] = "127.0.0.1:" + std::to_string(rx.port(l));
+    }
+    day[1].loss.seed = 9;
+    day[1].loss.drop[0] = 0.01;
+
+    net::ReceiverConfig c;
+    c.golden = &f.gold;
+    c.sessions = 2;
+    c.idle_timeout = std::chrono::milliseconds(1500);
+    c.next_session_timeout = std::chrono::milliseconds(5000);
+    c.warmup_messages = 0;
+    std::atomic<bool> ready{false};
+    c.ready = &ready;
+    net::ReceiverReport rep;
+    std::thread t([&] { rep = net::run_receiver(rx, c); });
+    while (!ready.load(std::memory_order_acquire)) std::this_thread::yield();
+    uint64_t sent = 0;
+    for (auto& d : day) {
+        mold::Publisher p(f.bytes.data(), f.bytes.data() + f.bytes.size(), d);
+        sent += p.run().messages;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));  // the night
+    }
+    t.join();
+
+    EXPECT_TRUE(rep.complete) << rep.stop_reason;
+    EXPECT_EQ(rep.sessions, 2u);
+    EXPECT_EQ(rep.sessions_ended, 2u);
+    EXPECT_EQ(rep.messages, sent);
+    EXPECT_EQ(rep.checkpoints, 2 * f.gold.checkpoints.size());
+    EXPECT_EQ(rep.checkpoints_matched, rep.checkpoints) << "first mismatch " << rep.first_mismatch;
+    EXPECT_TRUE(rep.final_match);
+    EXPECT_TRUE(rep.invariants) << rep.invariant_error;
+    EXPECT_EQ(rep.book_msgs, 2 * f.gold.final.book_msgs);
+    EXPECT_EQ(rep.day_events, "OC|OC");  // the synthetic day opens and closes
+    EXPECT_TRUE(rep.passed());
+}
+
+// Without --sessions the receiver stops at the end of its session, as before.
+TEST(Sessions, OneSessionByDefault) {
+    const auto o = run({});
+    expect_verified(o.rep);
+    EXPECT_EQ(o.rep.sessions, 1u);
+    EXPECT_EQ(o.rep.sessions_ended, 1u);
+    EXPECT_EQ(o.rep.day_events, "OC");
+}
+
+// A receiver dies in the middle of the day; a fresh one (new sockets, empty
+// book) starts in its place. Its first packet is far past sequence 1, so it
+// takes a snapshot, continues from there and verifies every checkpoint after
+// it and the final book.
+TEST(Sessions, RestartMidDayFromASnapshot) {
+    const auto& f = feed();
+    uint16_t port[2];
+    std::unique_ptr<net::UdpRx> rx1;
+    {
+        net::UdpRxConfig u;
+        u.line[0] = u.line[1] = "127.0.0.1:0";
+        rx1 = std::make_unique<net::UdpRx>(u);
+        port[0] = rx1->port(0);
+        port[1] = rx1->port(1);
+    }
+    mold::PublisherConfig pc;
+    pc.session = mold::Session::from("NETTEST001");
+    pc.rate = test_rate();
+    pc.heartbeat = std::chrono::seconds(60);
+    for (int l = 0; l < 2; ++l) pc.line[l] = "127.0.0.1:" + std::to_string(port[l]);
+    mold::Publisher p(f.bytes.data(), f.bytes.data() + f.bytes.size(), pc);
+    auto next_seq = [&p] { return p.next_seq(); };
+    recovery::RetransmitServer rts(*f.index, pc.session, next_seq);
+    recovery::SnapshotServer snaps(f.bytes.data(), f.bytes.data() + f.bytes.size(), next_seq, "127.0.0.1:0", false);
+
+    auto config = [&] {
+        net::ReceiverConfig c;
+        c.golden = &f.gold;
+        c.recovery.retransmit = "127.0.0.1:" + std::to_string(rts.port());
+        c.recovery.snapshot = "127.0.0.1:" + std::to_string(snaps.port());
+        c.recovery.max_orders = 1u << 20;
+        c.recovery.snapshot_threshold = 50'000;
+        c.idle_timeout = std::chrono::milliseconds(1500);
+        c.recovery_timeout = std::chrono::milliseconds(5000);
+        c.warmup_messages = 0;
+        return c;
+    };
+    const uint64_t total = f.gold.final.book_msgs;  // book messages; the stream has a few more
+
+    // The first receiver, stopped once the publisher is 40% of the way in.
+    std::atomic<bool> stop{false}, ready1{false};
+    net::ReceiverConfig c1 = config();
+    c1.ready = &ready1;
+    net::ReceiverReport first;
+    std::thread t1([&] { first = net::run_receiver(*rx1, c1, &stop); });
+    while (!ready1.load(std::memory_order_acquire)) std::this_thread::yield();
+    mold::PublisherStats ps;
+    std::thread pub([&] { ps = p.run(); });
+    while (p.next_seq() < total * 2 / 5) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    stop = true;
+    t1.join();
+    rx1.reset();  // the process is gone: its sockets close
+
+    // The replacement, on the same ports.
+    net::UdpRxConfig u;
+    for (int l = 0; l < 2; ++l) u.line[l] = "127.0.0.1:" + std::to_string(port[l]);
+    net::UdpRx rx2(u);
+    net::ReceiverConfig c2 = config();
+    const auto second = net::run_receiver(rx2, c2);
+    pub.join();
+    rts.stop();
+    snaps.stop();
+
+    EXPECT_STREQ(first.stop_reason, "stopped");
+    EXPECT_FALSE(first.complete);
+    EXPECT_GT(first.messages, 0u);
+    expect_verified(second);
+    EXPECT_EQ(second.snapshots_loaded, 1u);
+    EXPECT_GT(second.checkpoints_skipped, 0u);
+    EXPECT_GT(second.checkpoints_matched, 0u);
+    EXPECT_EQ(second.day_events, "C");  // it joined after the open
+}
+
 // ---- Stage C3: the recovery test matrix -------------------------------------------
 
 class Recovery : public ::testing::TestWithParam<uint64_t> {

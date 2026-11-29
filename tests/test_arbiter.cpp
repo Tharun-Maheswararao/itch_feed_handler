@@ -230,6 +230,71 @@ TEST(Arbiter, ForeignSessionsAndGarbageAreIgnored) {
     EXPECT_EQ(a.expected(), pk[1].seq);
 }
 
+// The next day's session: ignored while the current one runs, followed once
+// it has ended (end of session seen, every message delivered). Sequence
+// numbers restart at 1, the sink hears about it before the first message,
+// and the old session's late copies are dropped.
+struct SessionSink : Sink {
+    std::vector<std::pair<std::string, bool>> started;
+    std::size_t bytes_at_switch = 0;
+    void session_started(const Session& s, bool first) {
+        started.emplace_back(std::string(s.id, kSessionLen), first);
+        if (!first) {
+            bytes_at_switch = bytes.size();
+            next = 1;
+        }
+    }
+};
+
+TEST(Arbiter, FollowsTheNextSessionAfterEndOfSession) {
+    const Session day2 = Session::from("ARBTEST002");
+    const auto d1 = pack(kDefaultPayload), d2 = pack(kDefaultPayload, day2);
+    SessionSink s;
+    arb::ArbiterConfig cfg;
+    cfg.follow_sessions = true;
+    arb::Arbiter<SessionSink> a(s, cfg);
+    auto feed_to = [&](const Pkt& p, uint8_t line) {
+        a.on_packet(p.b.data(), static_cast<uint32_t>(p.b.size()), line, 0);
+    };
+    for (std::size_t i = 0; i + 1 < d1.size(); ++i) feed_to(d1[i], 0);
+    feed_to(d2[0], 1);  // day 2 starts early on line B: day 1 has not ended
+    EXPECT_EQ(a.stats().bad_session, 1u);
+    feed_to(d1.back(), 0);
+    Pkt end = control(d1.back().seq + d1.back().count, kEndOfSession);
+    feed_to(end, 0);
+    EXPECT_TRUE(a.done());
+    ASSERT_EQ(s.started.size(), 1u);
+
+    // Day 2, with its first packet lost on line A and line B behind.
+    for (std::size_t i = 1; i < d2.size(); ++i) feed_to(d2[i], 0);
+    feed_to(d1[3], 1);  // a late copy of day 1
+    EXPECT_TRUE(a.in_gap());
+    feed_to(d2[0], 1);
+    EXPECT_FALSE(a.in_gap());
+    ASSERT_EQ(s.started.size(), 2u);
+    EXPECT_EQ(s.started[0], std::make_pair(std::string("ARBTEST001"), true));
+    EXPECT_EQ(s.started[1], std::make_pair(std::string("ARBTEST002"), false));
+    EXPECT_TRUE(a.session() == day2);
+    EXPECT_EQ(a.stats().sessions, 2u);
+    EXPECT_EQ(a.stats().bad_session, 2u);
+    EXPECT_EQ(a.expected(), total_messages() + 1);
+    EXPECT_TRUE(s.in_order);
+    // Day 1 then day 2, each the whole feed.
+    EXPECT_EQ(s.bytes_at_switch, feed().size());
+    EXPECT_TRUE(std::equal(feed().begin(), feed().end(), s.bytes.begin() + static_cast<long>(feed().size())));
+}
+
+TEST(Arbiter, WithoutFollowingAnEndedSessionStaysPut) {
+    const auto d1 = pack(kDefaultPayload), d2 = pack(kDefaultPayload, Session::from("ARBTEST002"));
+    Sink s;
+    Arb a(s);
+    for (const auto& p : d1) feed_pkt(a, p, 0);
+    feed_pkt(a, control(d1.back().seq + d1.back().count, kEndOfSession), 0);
+    for (const auto& p : d2) feed_pkt(a, p, 0);
+    EXPECT_EQ(a.stats().bad_session, d2.size());
+    EXPECT_EQ(a.stats().sessions, 1u);
+}
+
 // Randomised: each packet reaches the arbiter at least once, on either line
 // or recovery, with duplicates and local reordering. Every seed must end with
 // every message delivered once and in order.

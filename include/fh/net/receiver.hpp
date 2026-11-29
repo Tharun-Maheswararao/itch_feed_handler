@@ -53,6 +53,13 @@ struct ReceiverConfig {
     // this flag, or for the "receiver ready" line when announce_ready is set.
     std::atomic<bool>* ready = nullptr;
     bool announce_ready = false;
+    // Sessions: the run ends after this many MoldUDP64 sessions have ended
+    // (1, the default: one trading day). With more, or 0 for no limit, the
+    // receiver follows the feed into each next session: the book is checked
+    // against the golden file and cleared at each change, and the gap
+    // between days is allowed next_session_timeout of silence.
+    uint32_t sessions = 1;
+    std::chrono::milliseconds next_session_timeout{std::chrono::hours(24)};
 };
 
 struct ReceiverReport {
@@ -64,6 +71,8 @@ struct ReceiverReport {
 
     arb::ArbStats arb;
     uint64_t messages = 0, book_msgs = 0;
+    uint64_t sessions = 0, sessions_ended = 0;  // started, and ended (end of session delivered)
+    std::string day_events;  // ITCH system event codes in order, sessions separated by '|': "OSQMEC"
     uint64_t ts_counts[3] = {0, 0, 0};  // packets per TsSource
     TsSource ts_source() const;         // the source most packets carried
 

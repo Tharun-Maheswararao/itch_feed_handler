@@ -34,6 +34,8 @@ LiveSnapshot LiveCounters::read() const noexcept {
     s.gap_requests = get(rx.gap_requests);
     s.snapshots_loaded = get(rx.snapshots_loaded);
     s.kernel_drops = get(rx.kernel_drops);
+    s.sessions = get(rx.sessions);
+    s.day_state = static_cast<char>(get(rx.day_state));
     s.book_msgs = get(book.book_msgs);
     // Sequence lock: retry while the book thread is replacing the latency.
     for (;;) {
@@ -50,18 +52,21 @@ LiveSnapshot LiveCounters::read() const noexcept {
 }
 
 std::size_t format_json(const LiveSnapshot& s, uint64_t msgs_per_sec, char* buf, std::size_t n) noexcept {
+    const char c = s.day_state;
+    const char day[2] = {c >= 'A' && c <= 'Z' ? c : '\0', '\0'};
     const int len = std::snprintf(
         buf, n,
         "{\"t_ms\": %llu, \"final\": %s, \"packets_a\": %llu, \"packets_b\": %llu, \"packets_recovered\": %llu, "
         "\"messages\": %llu, \"book_msgs\": %llu, \"msgs_per_sec\": %llu, \"expected\": %llu, \"duplicates\": %llu, "
         "\"gaps\": %llu, \"gap_open\": %s, \"gap_requests\": %llu, \"snapshots_loaded\": %llu, \"overflow\": %llu, "
-        "\"kernel_drops\": %llu, \"ring_depth\": %llu, \"lat_interval\": %llu, \"lat_samples\": %llu, "
+        "\"kernel_drops\": %llu, \"ring_depth\": %llu, \"sessions\": %llu, \"day_state\": \"%s\", \"lat_interval\": %llu, \"lat_samples\": %llu, "
         "\"p50_ns\": %llu, \"p99_ns\": %llu, \"max_ns\": %llu}\n",
         (unsigned long long)s.t_ms, s.final ? "true" : "false", (unsigned long long)s.packets_a, (unsigned long long)s.packets_b,
         (unsigned long long)s.packets_recovered, (unsigned long long)s.messages, (unsigned long long)s.book_msgs,
         (unsigned long long)msgs_per_sec, (unsigned long long)s.expected, (unsigned long long)s.duplicates, (unsigned long long)s.gaps,
         s.gap_open ? "true" : "false", (unsigned long long)s.gap_requests, (unsigned long long)s.snapshots_loaded,
         (unsigned long long)s.overflow, (unsigned long long)s.kernel_drops, (unsigned long long)s.ring_depth,
+        (unsigned long long)s.sessions, day,
         (unsigned long long)s.lat_interval, (unsigned long long)s.lat_samples, (unsigned long long)s.lat_p50_ns,
         (unsigned long long)s.lat_p99_ns, (unsigned long long)s.lat_max_ns);
     if (len < 0) return 0;

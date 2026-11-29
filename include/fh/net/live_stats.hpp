@@ -24,7 +24,8 @@ struct LiveSnapshot {
     uint64_t t_ms = 0;  // since the receiver started
     uint64_t packets_a = 0, packets_b = 0, packets_recovered = 0, messages = 0, book_msgs = 0;
     uint64_t duplicates = 0, gaps = 0, expected = 0, overflow = 0, gap_requests = 0, snapshots_loaded = 0;
-    uint64_t kernel_drops = 0, ring_depth = 0;
+    uint64_t kernel_drops = 0, ring_depth = 0, sessions = 0;
+    char day_state = 0;  // last ITCH system event code (O S Q M E C), 0 before any
     bool gap_open = false;
     uint64_t lat_interval = 0, lat_samples = 0, lat_p50_ns = 0, lat_p99_ns = 0, lat_max_ns = 0;
     bool final = false;
@@ -37,7 +38,7 @@ public:
     // Receiver thread.
     struct alignas(64) Rx {
         C packets_a{0}, packets_b{0}, packets_recovered{0}, messages{0}, duplicates{0}, gaps{0}, gap_open{0};
-        C expected{1}, overflow{0}, gap_requests{0}, snapshots_loaded{0}, kernel_drops{0};
+        C expected{1}, overflow{0}, gap_requests{0}, snapshots_loaded{0}, kernel_drops{0}, sessions{0}, day_state{0};
     } rx;
 
     // Book thread.

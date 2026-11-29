@@ -23,6 +23,7 @@ enum class MsgType : uint8_t {
     OrderReplace = 'U',
     EndOfStream = 0xFF,  // sentinel pushed by the parser after the last message
     SnapshotLoad = 0xFE, // Version 2 receiver: load the recovery snapshot before the next message
+    SessionStart = 0xFD, // Version 2 receiver: a new MoldUDP64 session (the next day): verify, clear the book
 };
 
 enum class Side : uint8_t { Buy = 'B', Sell = 'S' };

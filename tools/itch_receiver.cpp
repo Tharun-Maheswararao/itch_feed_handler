@@ -24,6 +24,10 @@
 //                         snapshots, kernel drops, ring depth and that interval's wire-to-book
 //                         p50/p99/max; the last line ("final": true) has the run's totals
 //   --stats-interval-ms N default 1000
+//   --sessions N          end after N MoldUDP64 sessions (default 1); 0 follows every next
+//                         session until stopped. At each change the book is checked against
+//                         the golden file and cleared; sequence numbers restart at 1
+//   --next-session-timeout-s N   silence allowed between sessions (default 86400)
 //
 // Recovery (Stage C3):
 //   --retransmit HOST:PORT  --snapshot HOST:PORT
@@ -110,6 +114,9 @@ int main(int argc, char** argv) {
             else if (a == "--json") json_path = val();
             else if (a == "--histogram") hist_path = val();
             else if (a == "--stats") cfg.stats_path = val();
+            else if (a == "--sessions") cfg.sessions = static_cast<uint32_t>(std::stoul(val()));
+            else if (a == "--next-session-timeout-s")
+                cfg.next_session_timeout = std::chrono::seconds(std::stol(val()));
             else if (a == "--stats-interval-ms") cfg.stats_interval = std::chrono::milliseconds(std::stol(val()));
             else if (a == "--xdp-if") bp.xdp_if = val();
             else if (a == "--xdp-queue") bp.xdp_queue = std::stoi(val());

@@ -525,6 +525,13 @@ stored with relaxed atomics; the stats thread formats integers into a stack
 buffer and calls `write()`, so the zero-allocations check still holds with
 it on ([DESIGN §19.1](docs/DESIGN.md#191-live-counters)).
 
+**Day after day.** `--sessions N` (0: no limit) keeps the receiver running
+into each next MoldUDP64 session: at the change the day's book is checked
+against the golden file and cleared, and sequence numbers restart at 1. The
+report lists each day's ITCH system events (`OC|OC`). A receiver restarted
+mid-day joins from a snapshot like a late joiner
+([DESIGN §19.2](docs/DESIGN.md#192-sessions-day-after-day-and-a-restart-mid-day)).
+
 On Linux, `sudo bench/netns_feed.sh build FILE GOLDEN` runs the same pair in
 two namespaces over multicast (`TRANSPORT=xdp` or `dpdk` with
 `-DFH_ENABLE_XDP=ON` / `-DFH_ENABLE_DPDK=ON`), and
@@ -593,7 +600,7 @@ curl -L -o data/12302019.NASDAQ_ITCH50.gz "https://emi.nasdaq.com/ITCH/Nasdaq%20
 | `bench/publish_overhead.sh FILE` | throughput and p99 with publishing off and on |
 | `feed_handler gen OUT --events N` | synthetic ITCH feed (used by CI) |
 | `itch_publisher FILE --line-a H:P --line-b H:P [--rate N] [loss options]` | Version 2: replay as MoldUDP64 on two lines, with retransmit and snapshot servers (`--retransmit-listen`, `--snapshot-listen`) |
-| `itch_receiver --line-a H:P --line-b H:P --golden FILE [--retransmit H:P --snapshot H:P]` | Version 2: receive, arbitrate, recover, verify against the golden file; `--transport xdp\|dpdk` on Linux; `--stats FILE` for live counters |
+| `itch_receiver --line-a H:P --line-b H:P --golden FILE [--retransmit H:P --snapshot H:P]` | Version 2: receive, arbitrate, recover, verify against the golden file; `--transport xdp\|dpdk` on Linux; `--stats FILE` for live counters; `--sessions N` to follow the next days |
 | `micro_bench FILE` | parse-only, golden vs fast book, raw SPSC transfer |
 
 **Everything (benchmarks, CSVs and all five charts) from one command:**

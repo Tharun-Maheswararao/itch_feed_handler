@@ -1153,7 +1153,8 @@ second, `--stats-interval-ms`; `-` writes to stdout):
 {"t_ms": 1487, "final": true, "packets_a": 14165, "packets_b": 14311, "packets_recovered": 0,
  "messages": 607078, "book_msgs": 578571, "msgs_per_sec": 408256, "expected": 607079,
  "duplicates": 14163, "gaps": 0, "gap_open": false, "gap_requests": 0, "snapshots_loaded": 0,
- "overflow": 0, "kernel_drops": 0, "ring_depth": 0, "lat_interval": 3, "lat_samples": 6434,
+ "overflow": 0, "kernel_drops": 0, "ring_depth": 0, "sessions": 1, "day_state": "C",
+ "lat_interval": 3, "lat_samples": 6434,
  "p50_ns": 2015, "p99_ns": 4031, "max_ns": 328000}
 ```
 
@@ -1188,4 +1189,50 @@ it off the hot path:
   average). `Net.LiveCountersTrackTheRun` checks that: lines every 20 ms
   during a run with loss, every counter non-decreasing, and the last line
   equal to the report.
+
+### 19.2 Sessions: day after day, and a restart mid-day
+
+A real feed runs every day, and each day is a new MoldUDP64 session whose
+sequence numbers start again at 1. Version 2 used to stop at the end of its
+session and drop every packet of any other session. Now:
+
+- **Following the next session.** `itch_receiver --sessions N` ends after N
+  sessions; `--sessions 0` follows every session until stopped. The arbiter
+  ([`arbiter.hpp`](../include/fh/arb/arbiter.hpp), `follow_sessions`) still
+  drops a different session while the current one runs, because that is
+  either a stray publisher or the next day starting early on one line. Once
+  the current session has *ended* (end of session seen and every message
+  delivered), the first packet of a new session starts it: the reorder
+  buffer is emptied, `expected` goes back to 1, and the sink hears
+  `session_started()` before the first message. Late copies of the old
+  session on the other line are then dropped as stale. The receiver pushes a
+  `SessionStart` control message down the ring; the book thread finishes the
+  old day (final book against the golden file, invariants), clears the book
+  and restarts the per-message digest chain and the checkpoint index, so
+  every day is verified in full, not just the first. The receive loop
+  forgets the last session's re-request state. Between sessions the feed
+  is silent, which is not an error: `--next-session-timeout-s` (default a
+  day) replaces the idle timeout there.
+- **Start and end of day.** ITCH system events (`S` messages: O start of
+  messages, S start of system hours, Q market open, M market close, E end of
+  system hours, C end of messages) are recorded per session into a fixed
+  buffer: the report prints them (`trading-day events OC|OC`), the JSON has
+  `day_events`, and the live counters carry the latest as `day_state`. They
+  are reported, not enforced: a receiver that joined late never saw the open.
+- **Restart mid-day.** A receiver that dies and is restarted has new
+  sockets and an empty book; its first packet is far past sequence 1, so the
+  gap is wider than the snapshot threshold and it starts from a snapshot,
+  exactly like a late joiner (§17.3).
+
+Tests: `Arbiter.FollowsTheNextSessionAfterEndOfSession` (day 2 starting
+early on line B is dropped; after day 1's end, day 2 with its first packet
+lost on line A is followed, the gap filled by B, and an old day-1 copy is
+dropped) and `Arbiter.WithoutFollowingAnEndedSessionStaysPut`. Over
+loopback, `Sessions.FollowsTheNextDaysSession` publishes two days back to
+back (day 2 with 1% loss on line A): every checkpoint of both days and
+both final books match, events `OC|OC`. `Sessions.RestartMidDayFromASnapshot`
+stops a receiver 40% into the day, closes its sockets, starts a fresh one on
+the same ports, and checks that it loads one snapshot, matches every
+checkpoint after it and the final book. All three also pass under
+ThreadSanitizer.
 

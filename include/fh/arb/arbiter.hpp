@@ -23,6 +23,14 @@
 // "highest" is one past the highest message known to exist: a data packet's
 // end, a heartbeat's sequence (the next message to be sent) or the end of
 // session's. A gap is simply expected < highest.
+//
+// Sessions. The first packet fixes the MoldUDP64 session; packets of any
+// other session are dropped (bad_session) while it runs. With
+// follow_sessions on, once the current session has ended (end of session
+// seen and every message delivered), the first packet of a different
+// session starts it: sequence numbers restart at 1, the buffer is emptied,
+// and the sink's session_started() runs before its first message. Packets
+// of the old session after that (the other line's late copies) are stale.
 #pragma once
 
 #include <algorithm>
@@ -40,6 +48,7 @@ inline constexpr uint8_t kLineRecovery = 2;
 struct ArbiterConfig {
     uint32_t buffer_packets = 4096;      // reorder buffer slots
     uint64_t window_messages = 1 << 20;  // power of two; a stored packet must start below expected + window
+    bool follow_sessions = false;        // after end of session, move to the next session that appears
 };
 
 struct ArbStats {
@@ -56,16 +65,20 @@ struct ArbStats {
     uint64_t bad_session = 0, malformed = 0;
     uint64_t gaps = 0;         // gap episodes
     uint64_t resets = 0;       // snapshot loads
+    uint64_t sessions = 0;     // sessions started (the first included)
 };
 
 // Sink requirements:
 //   void on_message(uint64_t seq, const uint8_t* msg, uint16_t len, uint64_t rx_ns, uint8_t line);
 //   void gap_closed(uint64_t opened_ns, uint64_t closed_ns);
+// Optional:
+//   void session_started(const mold::Session& s, bool first);
 template <class Sink>
 class Arbiter {
 public:
     Arbiter(Sink& sink, const ArbiterConfig& c = {})
-        : sink_(sink), slots_(c.buffer_packets), start_at_(c.window_messages, 0), window_(c.window_messages) {
+        : sink_(sink), slots_(c.buffer_packets), start_at_(c.window_messages, 0), window_(c.window_messages),
+          follow_(c.follow_sessions) {
         if (window_ < 1024 || (window_ & (window_ - 1)) != 0)
             throw std::invalid_argument("arbiter window must be a power of two >= 1024");
         if (c.buffer_packets == 0) throw std::invalid_argument("arbiter needs at least one buffer slot");
@@ -80,11 +93,13 @@ public:
             return;
         }
         if (!has_session_) {
-            session_ = h.session;
-            has_session_ = true;
+            start_session(h.session, true);
         } else if (!(h.session == session_)) {
-            ++st_.bad_session;
-            return;
+            if (!follow_ || !done()) {
+                ++st_.bad_session;
+                return;
+            }
+            start_session(h.session, false);
         }
         ++st_.packets[line < 3 ? line : 2];
         if (h.heartbeat()) {
@@ -146,6 +161,20 @@ public:
     }
 
 private:
+    void start_session(const mold::Session& s, bool first) {
+        if (!first) {
+            for (uint32_t i = 0; i < slots_.size(); ++i)
+                if (slots_[i].used) release(i + 1);
+            expected_ = highest_ = 1;
+            end_seq_ = max_count_ = 0;
+            gap_open_ = overflowed_ = false;
+        }
+        session_ = s;
+        has_session_ = true;
+        ++st_.sessions;
+        if constexpr (requires { sink_.session_started(s, first); }) sink_.session_started(s, first);
+    }
+
     struct Slot {
         uint64_t seq = 0;
         uint64_t rx_ns = 0;
@@ -284,6 +313,7 @@ private:
     bool gap_open_ = false;
     bool overflowed_ = false;
     bool has_session_ = false;
+    bool follow_ = false;
     mold::Session session_{};
     ArbStats st_;
 };

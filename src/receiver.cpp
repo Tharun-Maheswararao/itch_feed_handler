@@ -33,6 +33,25 @@ struct RxSink {
     Msg scratch{};
     uint64_t rng = 0x9E3779B97F4A7C15ull;
 
+    // Trading-day events (ITCH 'S' messages), sessions separated by '|'.
+    // A fixed buffer: nothing allocates while the feed runs.
+    char day_events[64] = {};
+    std::size_t day_len = 0;
+    uint8_t day_state = 0;
+    void note_day(char c) {
+        if (day_len + 1 < sizeof day_events) day_events[day_len++] = c;
+    }
+
+    // Arbiter: a new session starts (the next day). The book thread checks
+    // and clears the book before the new session's first message.
+    void session_started(const mold::Session&, bool first) {
+        if (first) return;
+        note_day('|');
+        Msg c{};
+        c.type = MsgType::SessionStart;
+        ring.push(c);
+    }
+
     // What happened during the current gap, set by the receive loop.
     bool requested = false, snapshotted = false;
     uint64_t by_line = 0, by_retransmit = 0, by_snapshot = 0;
@@ -53,6 +72,10 @@ struct RxSink {
             std::fwrite(m, 1, len, capture);
         }
         if (len == 0) return;  // a zero-length block: framing only, like the file parser
+        if (m[0] == 'S' && len >= 12) {
+            day_state = m[11];
+            note_day(static_cast<char>(m[11]));
+        }
         ++parse.messages;
         ++parse.counts[m[0]];
         if (!decode(m, len, scratch, parse)) return;
@@ -80,7 +103,7 @@ struct RxSink {
 };
 
 struct BookResult {
-    uint64_t book_msgs = 0;
+    uint64_t book_msgs = 0, sessions_checked = 0;
     uint64_t checkpoints = 0, matched = 0, skipped = 0, first_mismatch = 0;
     bool final_match = false, invariants = false, capacity_ok = false;
     std::string invariant_error;
@@ -124,6 +147,19 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
         ll->interval_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(cfg.stats_interval).count());
     }
     std::size_t next = 0;
+    uint64_t earlier = 0;  // book messages of earlier sessions
+    bool finals = true, invariants = true;
+    // A session's end (the next one starting, or the end of the run): its
+    // final book against the golden file, and the invariants.
+    auto end_session = [&] {
+        if (g) {
+            r.checkpoints += g->checkpoints.size();
+            finals = finals && golden::Checkpoint{n, digest, book.order_hash()} == g->final;
+        }
+        if (invariants && !book.check_invariants(&r.invariant_error)) invariants = false;
+        ++r.sessions_checked;
+        earlier += n;
+    };
     auto check = [&] {
         const golden::Checkpoint& want = g->checkpoints[next];
         const golden::Checkpoint mine{n, digest, cfg.verify_queue_order ? book.order_hash() : want.order_hash};
@@ -139,7 +175,7 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
             const uint64_t now = realtime_ns();
             const uint64_t d = now > m.stamp ? now - m.stamp : 0;
             r.latency.record(d);
-            if (ll) ll->record(now, d, n);
+            if (ll) ll->record(now, d, earlier + n);
         }
         if (g && n % g->every == 0 && next < g->checkpoints.size()) check();
     };
@@ -156,6 +192,14 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
         if (m.type == MsgType::EndOfStream) {
             la.flush();
             break;
+        }
+        if (m.type == MsgType::SessionStart) {
+            la.flush();
+            end_session();
+            book.clear();
+            n = digest = 0;
+            next = 0;
+            continue;
         }
         if (m.type == MsgType::SnapshotLoad) {
             la.flush();
@@ -181,13 +225,11 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
         }
         la.push(m);
     }
-    r.book_msgs = n;
-    if (ll) ll->finish(n);
-    if (g) {
-        r.checkpoints = g->checkpoints.size();
-        r.final_match = golden::Checkpoint{n, digest, book.order_hash()} == g->final;
-    }
-    r.invariants = book.check_invariants(&r.invariant_error);
+    end_session();
+    r.book_msgs = earlier;
+    if (ll) ll->finish(earlier);
+    r.final_match = g && finals;
+    r.invariants = invariants;
     r.capacity_ok = book.fifo_counters().capacity_ok();
 }
 
@@ -225,7 +267,9 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     }
     auto recovered = std::make_unique<recovery::Recovered>();
     RxSink sink(*ring, cfg.sample_shift, capture);
-    auto arbiter = std::make_unique<arb::Arbiter<RxSink>>(sink, cfg.arb);
+    arb::ArbiterConfig acfg = cfg.arb;
+    acfg.follow_sessions = cfg.sessions != 1;
+    auto arbiter = std::make_unique<arb::Arbiter<RxSink>>(sink, acfg);
     // Live counters and the thread that writes them out.
     std::unique_ptr<LiveCounters> live;
     int stats_fd = -1;
@@ -287,6 +331,11 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     uint64_t requested_to = 0, published_expected = 0;
     uint64_t gap_seen_ns = 0;  // when this thread first saw the current gap (0 = no gap)
     uint32_t live_batches = 0;
+    uint64_t sessions_seen = 0;
+    // Has the run's last session ended? (sessions == 0: never by count.)
+    auto all_sessions_done = [&] {
+        return arbiter->done() && cfg.sessions != 0 && arbiter->stats().sessions >= cfg.sessions;
+    };
     // The receiver thread's live counters: a dozen relaxed stores after each
     // batch. Kernel drops cost a system call on some paths (AF_XDP, DPDK),
     // so they go out every 1024 batches and when idle.
@@ -304,6 +353,8 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
         L::put(live->rx.overflow, a.overflow);
         L::put(live->rx.gap_requests, rep.gap_requests);
         L::put(live->rx.snapshots_loaded, rep.snapshots_loaded);
+        L::put(live->rx.sessions, a.sessions);
+        L::put(live->rx.day_state, sink.day_state);
         if (with_drops) L::put(live->rx.kernel_drops, path.drops());
     };
     auto request_time = t0;
@@ -323,6 +374,13 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
             }
             path.release(n);
             progress = true;
+        }
+
+        // A new session restarts the sequence numbers: forget the last
+        // session's request and gap state.
+        if (arbiter->stats().sessions != sessions_seen) {
+            sessions_seen = arbiter->stats().sessions;
+            requested_to = published_expected = gap_seen_ns = 0;
         }
 
         if (rec) {
@@ -386,9 +444,9 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
                 warm = true;
                 if (cfg.alloc_count) alloc_base = cfg.alloc_count();
             }
-            if (arbiter->done()) {
+            if (all_sessions_done()) {
                 rep.complete = true;
-                rep.stop_reason = "end of session";
+                rep.stop_reason = cfg.sessions == 1 ? "end of session" : "end of the last session";
                 break;
             }
             continue;
@@ -414,7 +472,15 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
             // while it replays); the client's snapshot_timeout bounds it.
             const bool recovering = rec && arbiter->in_gap();
             if (recovering && rec->fetching_snapshot()) last_packet = now;  // bounded by snapshot_timeout
-            if (any && now - last_packet > (recovering ? cfg.recovery_timeout : cfg.idle_timeout)) {
+            // Between sessions (the current one ended, more are wanted) the
+            // feed is silent until the next day: next_session_timeout.
+            if (any && arbiter->done() && now - last_packet > cfg.next_session_timeout) {
+                rep.complete = cfg.sessions == 0;  // following without a count: every session seen ended
+                rep.stop_reason = "no next session within the timeout";
+                break;
+            }
+            if (any && !arbiter->done() &&
+                now - last_packet > (recovering ? cfg.recovery_timeout : cfg.idle_timeout)) {
                 rep.stop_reason = arbiter->in_gap() ? (recovering ? "gap not recovered within the recovery timeout"
                                                                   : "idle with an unfilled gap")
                                                     : "idle before end of session";
@@ -456,6 +522,9 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     rep.arb = arbiter->stats();
     rep.messages = sink.parse.messages;
     rep.book_msgs = br.book_msgs;
+    rep.sessions = rep.arb.sessions;
+    rep.sessions_ended = br.sessions_checked - (arbiter->done() ? 0 : 1);
+    rep.day_events.assign(sink.day_events, sink.day_len);
     rep.checkpoints = br.checkpoints;
     rep.checkpoints_matched = br.matched;
     rep.checkpoints_skipped = br.skipped;
@@ -482,6 +551,9 @@ void print_report(const ReceiverReport& r, std::FILE* out) {
     std::fprintf(out, "  packets A %llu, B %llu, recovered %llu; heartbeats %llu, end of session %llu\n",
                  (unsigned long long)a.packets[0], (unsigned long long)a.packets[1], (unsigned long long)a.packets[2],
                  (unsigned long long)a.heartbeats, (unsigned long long)a.ends);
+    if (r.sessions > 1 || !r.day_events.empty())
+        std::fprintf(out, "  sessions %llu (%llu ended); trading-day events %s\n", (unsigned long long)r.sessions,
+                     (unsigned long long)r.sessions_ended, r.day_events.empty() ? "none" : r.day_events.c_str());
     std::fprintf(out, "  messages %llu (book %llu); duplicates %llu, overlaps %llu, buffered %llu, overflow %llu\n",
                  (unsigned long long)r.messages, (unsigned long long)r.book_msgs, (unsigned long long)a.duplicates,
                  (unsigned long long)a.overlaps, (unsigned long long)a.buffered, (unsigned long long)a.overflow);
@@ -548,7 +620,7 @@ void write_json(const ReceiverReport& r, std::FILE* out) {
                  "\"recovery_p99_ns\": %llu, \"packets_recovered\": %llu, \"duplicates\": %llu, \"overflow\": %llu, "
                  "\"snapshots_loaded\": %llu, \"checkpoints\": %llu, \"checkpoints_matched\": %llu, \"checkpoints_skipped\": %llu, "
                  "\"final_match\": %s, \"queue_order_checked\": %s, \"kernel_drops\": %llu, \"system_drops\": %lld, "
-                 "\"allocations_after_warmup\": %lld}\n",
+                 "\"allocations_after_warmup\": %lld, \"sessions\": %llu, \"sessions_ended\": %llu, \"day_events\": \"%s\"}\n",
                  r.transport.c_str(), ts_source_name(r.ts_source()), r.passed() ? "true" : "false",
                  r.complete ? "true" : "false", r.stop_reason, (unsigned long long)r.messages,
                  (unsigned long long)r.book_msgs, r.active_seconds,
@@ -564,7 +636,8 @@ void write_json(const ReceiverReport& r, std::FILE* out) {
                  (unsigned long long)r.checkpoints_matched, (unsigned long long)r.checkpoints_skipped,
                  r.final_match ? "true" : "false", r.queue_order_checked ? "true" : "false",
                  (unsigned long long)r.path_drops, (long long)r.system_drops,
-                 r.alloc_counted ? (long long)r.allocations_after_warmup : -1LL);
+                 r.alloc_counted ? (long long)r.allocations_after_warmup : -1LL, (unsigned long long)r.sessions,
+                 (unsigned long long)r.sessions_ended, r.day_events.c_str());
 }
 
 }  // namespace fh::net
