@@ -10,6 +10,7 @@
 #include "fh/book/fifo_book.hpp"
 #include "fh/book/lookahead.hpp"
 #include "fh/net/live_stats.hpp"
+#include "fh/net/recording.hpp"
 #include "fh/net/udp.hpp"
 #include "fh/queue/spsc_queue.hpp"
 #include "fh/recovery/snapshot.hpp"
@@ -136,7 +137,7 @@ struct LiveLatency {
 };
 
 void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, recovery::RecoveryClient* rec,
-               LiveCounters* live, BookResult& r) {
+               const std::atomic<const uint8_t*>& snap_src, LiveCounters* live, BookResult& r) {
     pin_current_thread(cfg.cpu_book);
     const golden::File* g = cfg.golden;
     uint64_t n = 0, digest = 0;
@@ -207,11 +208,13 @@ void book_loop(Ring& ring, FifoBook<true>& book, const ReceiverConfig& cfg, reco
             // The snapshot also carries the book-message count and level
             // digest at that point, so the per-message chain continues and
             // every later checkpoint is checked in full.
+            // (From the recovery thread's buffer, or from a recording.)
+            const uint8_t* snap = snap_src.load(std::memory_order_acquire);
             recovery::SnapshotHeader h;
-            recovery::read_snapshot_header(rec->snapshot_data(), h);
+            recovery::read_snapshot_header(snap, h);
             book.clear();
-            recovery::load_snapshot(book, rec->snapshot_data());
-            rec->snapshot_consumed();
+            recovery::load_snapshot(book, snap);
+            if (rec) rec->snapshot_consumed();
             n = h.book_msgs;
             digest = h.level_digest;
             while (g && next < g->checkpoints.size() && g->checkpoints[next].book_msgs <= n) {
@@ -260,7 +263,7 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
         std::setvbuf(capture, capture_buf.get(), _IOFBF, 4 << 20);
     }
     std::unique_ptr<recovery::RecoveryClient> rec;
-    if (cfg.recovery.enabled()) {
+    if (cfg.recovery.enabled() && !path.replay()) {  // a replay's recovery is in the recording
         rec = std::make_unique<recovery::RecoveryClient>(cfg.recovery);
         rec->start();
         rep.recovery_used = true;
@@ -314,8 +317,11 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
             }
         });
     }
+    std::unique_ptr<Recorder> recorder;
+    if (!cfg.record_path.empty()) recorder = std::make_unique<Recorder>(cfg.record_path);
+    std::atomic<const uint8_t*> snap_src{nullptr};
     BookResult br;
-    std::thread book_thread([&] { book_loop(*ring, *book, cfg, rec.get(), live.get(), br); });
+    std::thread book_thread([&] { book_loop(*ring, *book, cfg, rec.get(), snap_src, live.get(), br); });
 
     pin_current_thread(cfg.cpu_rx);
     const int64_t sys0 = system_udp_buffer_drops();
@@ -364,13 +370,49 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
         std::fflush(stdout);
     }
 
+    // A snapshot from the recovery thread (live) or a recording (replay).
+    auto on_snapshot = [&](const uint8_t* data, uint64_t now) {
+        recovery::SnapshotHeader h;
+        recovery::read_snapshot_header(data, h);
+        if (recorder) recorder->record(kSnapshot, 0, TsSource::UserPoll, now, data, static_cast<uint32_t>(h.total_bytes()));
+        if (h.seq + 1 > arbiter->expected()) {
+            // Load before any later message reaches the book: the
+            // control message goes first, then the buffered packets
+            // after the snapshot drain behind it.
+            snap_src.store(data, std::memory_order_relaxed);  // published by the ring push
+            Msg c{};
+            c.type = MsgType::SnapshotLoad;
+            c.ref = h.seq;
+            ring->push(c);
+            sink.snapshotted = true;
+            arbiter->reset_to(h.seq + 1, now);
+            ++rep.snapshots_loaded;
+        } else {
+            // The gap filled another way while the snapshot was on
+            // its way: loading it would move the book backwards.
+            if (rec) rec->snapshot_consumed();
+            ++rep.snapshots_discarded;
+        }
+    };
+
     for (;;) {
         bool progress = false;
         const int n = path.poll(pk, kBatch);
         if (n > 0) {
             for (int i = 0; i < n; ++i) {
-                ++rep.ts_counts[static_cast<int>(pk[i].ts_source)];
-                arbiter->on_packet(pk[i].data, pk[i].len, pk[i].line, pk[i].rx_ns);
+                const RxPacket& p = pk[i];
+                if (p.line >= kLineSnapshot) {  // replay only
+                    if (p.line == kLineSnapshot) {
+                        on_snapshot(p.data, p.rx_ns);
+                    } else {
+                        sink.requested = true;
+                        ++rep.gap_requests;
+                    }
+                    continue;
+                }
+                if (p.line != arb::kLineRecovery) ++rep.ts_counts[static_cast<int>(p.ts_source)];
+                if (recorder) recorder->record(kPacket, p.line, p.ts_source, p.rx_ns, p.data, p.len);
+                arbiter->on_packet(p.data, p.len, p.line, p.rx_ns);
             }
             path.release(n);
             progress = true;
@@ -386,24 +428,14 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
         if (rec) {
             while (rec->poll(*recovered)) {
                 progress = true;
+                const uint64_t now = realtime_ns();
                 if (recovered->kind == recovery::Recovered::Packet) {
-                    arbiter->on_packet(recovered->data, recovered->len, arb::kLineRecovery, realtime_ns());
-                } else if (recovered->seq + 1 > arbiter->expected()) {
-                    // Load before any later message reaches the book: the
-                    // control message goes first, then the buffered packets
-                    // after the snapshot drain behind it.
-                    Msg c{};
-                    c.type = MsgType::SnapshotLoad;
-                    c.ref = recovered->seq;
-                    ring->push(c);
-                    sink.snapshotted = true;
-                    arbiter->reset_to(recovered->seq + 1, realtime_ns());
-                    ++rep.snapshots_loaded;
+                    if (recorder)
+                        recorder->record(kPacket, arb::kLineRecovery, TsSource::UserPoll, now, recovered->data,
+                                         recovered->len);
+                    arbiter->on_packet(recovered->data, recovered->len, arb::kLineRecovery, now);
                 } else {
-                    // The gap filled another way while the snapshot was on
-                    // its way: loading it would move the book backwards.
-                    rec->snapshot_consumed();
-                    ++rep.snapshots_discarded;
+                    on_snapshot(rec->snapshot_data(), now);
                 }
             }
             // Gap timer: give the other line gap_timeout to fill it first,
@@ -426,6 +458,7 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
                         request_time = now_steady;
                         sink.requested = true;
                         ++rep.gap_requests;
+                        if (recorder) recorder->record(kRequest, 0, TsSource::UserPoll, realtime_ns(), nullptr, 0);
                     }
                 }
             }
@@ -454,6 +487,10 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
         }
         if (stop && stop->load(std::memory_order_relaxed)) {
             rep.stop_reason = "stopped";
+            break;
+        }
+        if (path.finished()) {
+            rep.stop_reason = "end of recording";
             break;
         }
         // Reading the clock costs more than a poll: only when idle a while.
@@ -511,6 +548,7 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     rep.seconds = std::chrono::duration<double>(clk::now() - t0).count();
     rep.active_seconds = any ? std::chrono::duration<double>(clk::now() - first_packet).count() : 0;
     if (capture) std::fclose(capture);
+    recorder.reset();  // flush
     if (live) {
         // Every thread that writes the counters has stopped: the last line
         // carries the run's totals, the same numbers as the report.

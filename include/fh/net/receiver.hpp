@@ -38,6 +38,7 @@ struct ReceiverConfig {
     bool verify_queue_order = true;
     recovery::RecoveryConfig recovery;     // gap recovery (Stage C3); off when no server is given
     std::string capture_path;              // write delivered messages in ITCH file framing
+    std::string record_path;               // record the arbiter's whole input for replay (recording.hpp)
     // Live counters (live_stats.hpp): one JSON line per interval to this
     // file ("-" for stdout), plus a final line with the run's totals.
     std::string stats_path;

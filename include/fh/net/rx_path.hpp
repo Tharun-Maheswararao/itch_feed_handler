@@ -42,6 +42,10 @@ public:
     virtual const char* name() const = 0;
     // Packets the kernel or NIC dropped before this path saw them, if known.
     virtual uint64_t drops() const { return 0; }
+    // A recording played back (recording.hpp): no live recovery, and the run
+    // ends when finished() says every record has been handed out.
+    virtual bool replay() const { return false; }
+    virtual bool finished() const { return false; }
 };
 
 }  // namespace fh::net

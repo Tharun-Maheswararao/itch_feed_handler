@@ -545,5 +545,5 @@ Production hardening, deliberately outside Stage C:
 | ~~Counters exported once per second (messages, gaps, recoveries, ring depth, latency)~~ Done: `itch_receiver --stats FILE` ([DESIGN §19.1](DESIGN.md#191-live-counters)) | a feed handler must be watched while it runs |
 | ~~Session handling: start and end of day, session change, mid-day restart from a snapshot~~ Done: `itch_receiver --sessions N` ([DESIGN §19.2](DESIGN.md#192-sessions-day-after-day-and-a-restart-mid-day)) | real feeds run every day |
 | ~~No exceptions after warmup, checked in CI~~ Done: every `itch_receiver` run fails on a throw after warmup ([DESIGN §19.3](DESIGN.md#193-no-exceptions-after-warmup)) | predictable latency |
-| Deterministic capture and replay of any session, bit for bit | every incident becomes a reproducible test |
+| ~~Deterministic capture and replay of any session, bit for bit~~ Done: `itch_receiver --record FILE` / `--replay FILE` ([DESIGN §19.4](DESIGN.md#194-capture-and-replay-bit-for-bit)) | every incident becomes a reproducible test |
 | Real multicast across hosts (Transit Gateway) and a vendor kernel-bypass NIC | closer to a colocated production setup |

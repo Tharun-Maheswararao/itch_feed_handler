@@ -19,6 +19,7 @@
 #include "fh/mold/message_index.hpp"
 #include "fh/mold/publisher.hpp"
 #include "fh/net/receiver.hpp"
+#include "fh/net/recording.hpp"
 #include "fh/net/udp_rx.hpp"
 #include "fh/recovery/servers.hpp"
 #include "fh/testing/itch_writer.hpp"
@@ -389,6 +390,93 @@ TEST(Sessions, RestartMidDayFromASnapshot) {
     EXPECT_GT(second.checkpoints_skipped, 0u);
     EXPECT_GT(second.checkpoints_matched, 0u);
     EXPECT_EQ(second.day_events, "C");  // it joined after the open
+}
+
+// ---- Capture and replay, bit for bit ---------------------------------------------
+
+// Record a run that needs everything (late join from a snapshot, loss on
+// both lines filled by the other line and by re-requests, duplicates,
+// reordering), then replay the recording through the same receiver code:
+// the same messages byte for byte, the same gaps filed the same way with
+// the same durations, the same checkpoints and final book.
+TEST(Replay, RecordingReplaysBitForBit) {
+    char rec_path[] = "/tmp/fh_rec_XXXXXX", cap1[] = "/tmp/fh_cap1_XXXXXX", cap2[] = "/tmp/fh_cap2_XXXXXX";
+    for (char* p : {rec_path, cap1, cap2}) {
+        const int fd = mkstemp(p);
+        ASSERT_GE(fd, 0);
+        close(fd);
+    }
+    Scenario s;
+    s.retransmit = s.snapshot = true;
+    s.rx.recovery.snapshot_threshold = 50'000;
+    s.pub.heartbeat = std::chrono::seconds(60);
+    s.pub.loss.seed = 12;
+    s.pub.loss.drop_ranges.push_back({0, 2999, 3});  // join late: snapshot first
+    s.pub.loss.drop[0] = s.pub.loss.drop[1] = 0.01;
+    s.pub.loss.drop_both = 0.003;
+    s.pub.loss.duplicate = s.pub.loss.reorder = 0.01;
+    s.rx.record_path = rec_path;
+    s.capture = cap1;
+    const auto live = run(s).rep;
+    expect_verified(live);
+    ASSERT_EQ(live.snapshots_loaded, 1u);
+    ASSERT_GT(live.gaps_by_retransmit, 0u);
+    ASSERT_GT(live.gaps_by_line, 0u);
+
+    net::ReplayRx rx(rec_path);
+    net::ReceiverConfig c;
+    c.golden = &feed().gold;
+    c.capture_path = cap2;
+    c.warmup_messages = 0;
+    const auto again = net::run_receiver(rx, c);
+    expect_verified(again);
+    EXPECT_STREQ(again.stop_reason, "end of session");
+
+    auto slurp = [](const char* p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const auto a = slurp(cap1), b = slurp(cap2);
+    EXPECT_FALSE(a.empty());
+    EXPECT_TRUE(a == b) << "replay delivered different bytes";
+    for (char* p : {rec_path, cap1, cap2}) std::remove(p);
+
+    const auto &x = live.arb, &y = again.arb;
+    for (int l = 0; l < 3; ++l) EXPECT_EQ(x.packets[l], y.packets[l]) << "line " << l;
+    EXPECT_EQ(x.messages, y.messages);
+    EXPECT_EQ(x.duplicates, y.duplicates);
+    EXPECT_EQ(x.overlaps, y.overlaps);
+    EXPECT_EQ(x.buffered, y.buffered);
+    EXPECT_EQ(x.overflow, y.overflow);
+    EXPECT_EQ(x.stale, y.stale);
+    EXPECT_EQ(x.gaps, y.gaps);
+    EXPECT_EQ(x.resets, y.resets);
+    EXPECT_EQ(live.gaps_by_line, again.gaps_by_line);
+    EXPECT_EQ(live.gaps_by_retransmit, again.gaps_by_retransmit);
+    EXPECT_EQ(live.gaps_by_snapshot, again.gaps_by_snapshot);
+    EXPECT_EQ(live.gap_requests, again.gap_requests);
+    EXPECT_EQ(live.snapshots_loaded, again.snapshots_loaded);
+    EXPECT_EQ(live.snapshots_discarded, again.snapshots_discarded);
+    EXPECT_EQ(live.retransmit_fill_ns.max(), again.retransmit_fill_ns.max());
+    EXPECT_EQ(live.retransmit_fill_ns.percentile(0.5), again.retransmit_fill_ns.percentile(0.5));
+    EXPECT_EQ(live.line_fill_ns.max(), again.line_fill_ns.max());
+    EXPECT_EQ(live.messages, again.messages);
+    EXPECT_EQ(live.book_msgs, again.book_msgs);
+    EXPECT_EQ(live.checkpoints_matched, again.checkpoints_matched);
+    EXPECT_EQ(live.checkpoints_skipped, again.checkpoints_skipped);
+    EXPECT_EQ(live.day_events, again.day_events);
+}
+
+// A truncated recording is refused when opened, not halfway through.
+TEST(Replay, TruncatedRecordingIsRefused) {
+    char path[] = "/tmp/fh_rec_XXXXXX";
+    const int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    const uint8_t bad[8 + 10] = {'F', 'H', 'R', 'E', 'C', '0', '0', '1', 0, 0, 0, 0, 200, 0, 0, 0, 1, 2};
+    ASSERT_EQ(write(fd, bad, sizeof bad), static_cast<ssize_t>(sizeof bad));
+    close(fd);
+    EXPECT_THROW(net::ReplayRx r(path), std::runtime_error);
+    std::remove(path);
 }
 
 // ---- Stage C3: the recovery test matrix -------------------------------------------

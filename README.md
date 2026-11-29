@@ -537,6 +537,13 @@ counts every `throw` in the process (a `__cxa_throw` hook) and fails a run
 that threw anything after warmup, caught or not; the CI network runs check
 it on every push ([DESIGN §19.3](docs/DESIGN.md#193-no-exceptions-after-warmup)).
 
+**Record and replay.** `--record FILE` keeps the arbiter's whole input:
+every packet from both lines and from recovery, every snapshot and
+re-request, in order, with their stamps. `--replay FILE` runs it back
+through the same code and reproduces the run bit for bit: the same
+delivered bytes, gaps, checkpoints and final book. An incident becomes a
+test ([DESIGN §19.4](docs/DESIGN.md#194-capture-and-replay-bit-for-bit)).
+
 On Linux, `sudo bench/netns_feed.sh build FILE GOLDEN` runs the same pair in
 two namespaces over multicast (`TRANSPORT=xdp` or `dpdk` with
 `-DFH_ENABLE_XDP=ON` / `-DFH_ENABLE_DPDK=ON`), and
@@ -605,7 +612,7 @@ curl -L -o data/12302019.NASDAQ_ITCH50.gz "https://emi.nasdaq.com/ITCH/Nasdaq%20
 | `bench/publish_overhead.sh FILE` | throughput and p99 with publishing off and on |
 | `feed_handler gen OUT --events N` | synthetic ITCH feed (used by CI) |
 | `itch_publisher FILE --line-a H:P --line-b H:P [--rate N] [loss options]` | Version 2: replay as MoldUDP64 on two lines, with retransmit and snapshot servers (`--retransmit-listen`, `--snapshot-listen`) |
-| `itch_receiver --line-a H:P --line-b H:P --golden FILE [--retransmit H:P --snapshot H:P]` | Version 2: receive, arbitrate, recover, verify against the golden file; `--transport xdp\|dpdk` on Linux; `--stats FILE` for live counters; `--sessions N` to follow the next days |
+| `itch_receiver --line-a H:P --line-b H:P --golden FILE [--retransmit H:P --snapshot H:P]` | Version 2: receive, arbitrate, recover, verify against the golden file; `--transport xdp\|dpdk` on Linux; `--stats FILE` for live counters; `--sessions N` to follow the next days; `--record` / `--replay FILE` |
 | `micro_bench FILE` | parse-only, golden vs fast book, raw SPSC transfer |
 
 **Everything (benchmarks, CSVs and all five charts) from one command:**

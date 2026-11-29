@@ -1265,3 +1265,47 @@ there. On macOS, libc++ binds its own throws to libc++abi directly
 (two-level namespace), so only throws compiled into the program are seen.
 Sanitizer builds leave the counter out, as they do the allocation counter.
 
+### 19.4 Capture and replay, bit for bit
+
+`--capture` (§17.2) writes what the arbiter *delivered*: enough to rebuild
+the book, not to see how the receiver got there. When a live run goes wrong
+(a gap filed the wrong way, a snapshot loaded at the wrong moment), the
+interesting part is the order in which things reached the arbiter, and that
+is what a recording keeps ([`recording.hpp`](../include/fh/net/recording.hpp)).
+
+`itch_receiver --record FILE` appends, on the receiver thread and in the
+order it handled them:
+
+| Record | Holds | Why the replay needs it |
+|---|---|---|
+| packet | every packet from line A, line B and recovery, with line, arrival stamp and stamp source | the arbiter's input, and the stamps that time each gap |
+| snapshot | each snapshot the recovery thread fetched, every byte | replayed at the same point it is loaded (or discarded) the same way |
+| request | each gap re-request sent | the gap is then filed under "re-request", as it was live |
+
+`itch_receiver --replay FILE` reads it into memory and plays it back as one
+more `RxPath` (`ReplayRx`), through the same arbiter, sink, ring and book
+thread. Recovery is not started (its answers are in the recording); a
+snapshot record is handed to the book thread through the same control
+message as a live one. The arbiter sees the same input in the same order
+with the same stamps, so everything it decides is the same: the delivered
+bytes, every gap with its duration and how it was filled, the checkpoints
+and the final book. Only wire-to-book latency differs, because the book
+thread reads the clock of the replay.
+
+`Replay.RecordingReplaysBitForBit` records a run that uses everything: a
+late join from a snapshot, 1% loss on each line and 0.3% on both (filled by
+the other line and by re-requests), duplicates and reordering. Replaying it
+gives an identical capture, byte for byte, and identical counts per line,
+duplicates, overlaps, buffered and stale packets, gaps by kind,
+re-requests, snapshots, recovery-time percentiles, checkpoints and final
+book. By hand on the M4: a 607,078-message synthetic feed (19.5 MB) at
+1 M msgs/s with 1% loss on each line and 0.2% on both records 40 MB (both
+lines, about twice the feed); replayed, it gives the same report line for
+line (32 gaps: 3 by the other line, 29 by re-request, the same recovery
+times) and a byte-identical capture, in 0.04 s. `Replay.TruncatedRecordingIsRefused`: a recording is checked when
+opened, not halfway through.
+
+Recording writes through a 4 MB stdio buffer on the receiver thread, so a
+recording run's latency is not a benchmark; a production setup would record
+from a network tap instead.
+

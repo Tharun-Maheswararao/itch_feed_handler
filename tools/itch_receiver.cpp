@@ -5,6 +5,10 @@
 //
 //   --golden FILE         checkpoint hashes from tools/golden_hashes; every checkpoint must match
 //   --capture FILE        write the delivered messages in ITCH file framing (cmp with the source)
+//   --record FILE         record the arbiter's whole input: every packet from both lines and from
+//                         recovery, every snapshot and re-request, in order (recording.hpp)
+//   --replay FILE         run a recording back through the same code instead of the network: the
+//                         same messages, gaps, checkpoints and final book, bit for bit
 //   --interface IP        multicast interface;  --rcvbuf BYTES (default 8 MB)
 //   --hw-timestamps       ask the NIC for hardware receive stamps (else kernel software stamps)
 //   --cpu-rx N --cpu-book N
@@ -51,6 +55,7 @@
 #include <string>
 
 #include "fh/net/receiver.hpp"
+#include "fh/net/recording.hpp"
 #include "fh/net/udp_rx.hpp"
 #include "fh/stats/alloc_counter.hpp"
 #include "fh/stats/exception_counter.hpp"
@@ -73,7 +78,7 @@ void on_signal(int) { g_stop = true; }
 int main(int argc, char** argv) {
     net::UdpRxConfig udp;
     net::ReceiverConfig cfg;
-    std::string golden_path, json_path, hist_path, transport = "udp";
+    std::string golden_path, json_path, hist_path, replay_path, transport = "udp";
     struct {  // kernel-bypass options, used only by builds that have the path
         std::string xdp_if, dpdk_eal;
         int xdp_queue = 0, dpdk_port = 0;
@@ -91,6 +96,11 @@ int main(int argc, char** argv) {
                 udp.line[a == "--line-a" ? 0 : 1] = v == "off" ? "" : v;
             } else if (a == "--golden") golden_path = val();
             else if (a == "--capture") cfg.capture_path = val();
+            else if (a == "--record") cfg.record_path = val();
+            else if (a == "--replay") {
+                replay_path = val();
+                transport = "replay";
+            }
             else if (a == "--interface") udp.socket.interface = val();
             else if (a == "--rcvbuf") udp.socket.buffer_bytes = std::stoi(val());
             else if (a == "--hw-timestamps") udp.hardware_timestamps = true;
@@ -154,7 +164,10 @@ int main(int argc, char** argv) {
         }
         (void)group;
         std::unique_ptr<net::RxPath> rx;
-        if (transport == "udp") {
+        if (transport == "replay") {
+            rx = std::make_unique<net::ReplayRx>(replay_path);
+            cfg.start_timeout = std::chrono::milliseconds(1000);
+        } else if (transport == "udp") {
             auto u = std::make_unique<net::UdpRx>(udp);
             std::printf("listening: A=%s (rcvbuf %d) B=%s (rcvbuf %d), %s requested\n",
                         udp.line[0].empty() ? "off" : udp.line[0].c_str(), u->receive_buffer(0),

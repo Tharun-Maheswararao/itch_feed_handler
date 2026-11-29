@@ -111,6 +111,7 @@ add_library(fh_net STATIC
   src/udp_rx.cpp
   src/receiver.cpp
   src/live_stats.cpp
+  src/recording.cpp
   src/recovery_servers.cpp
   src/recovery_client.cpp)
 target_link_libraries(fh_net PUBLIC fh_core)
