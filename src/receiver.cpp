@@ -324,7 +324,7 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     auto last_packet = t0;
     auto first_packet = t0;
     bool any = false, warm = false;
-    uint64_t alloc_base = 0;
+    uint64_t alloc_base = 0, throw_base = 0;
     uint32_t idle_polls = 0;
     const uint64_t gap_timeout_ns = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(cfg.recovery.gap_timeout).count());
@@ -443,6 +443,7 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
             if (!warm && sink.parse.messages >= cfg.warmup_messages) {
                 warm = true;
                 if (cfg.alloc_count) alloc_base = cfg.alloc_count();
+                if (cfg.throw_count) throw_base = cfg.throw_count();
             }
             if (all_sessions_done()) {
                 rep.complete = true;
@@ -493,6 +494,10 @@ ReceiverReport run_receiver(RxPath& path, const ReceiverConfig& cfg, const std::
     if (warm && cfg.alloc_count) {
         rep.alloc_counted = true;
         rep.allocations_after_warmup = cfg.alloc_count() - alloc_base;
+    }
+    if (warm && cfg.throw_count) {
+        rep.throws_counted = true;
+        rep.exceptions_after_warmup = cfg.throw_count() - throw_base;
     }
 
     Msg end{};
@@ -605,6 +610,9 @@ void print_report(const ReceiverReport& r, std::FILE* out) {
     if (r.alloc_counted)
         std::fprintf(out, "  %-58s %s (%llu)\n", "heap allocations after warmup", ok(r.allocations_after_warmup == 0),
                      (unsigned long long)r.allocations_after_warmup);
+    if (r.throws_counted)
+        std::fprintf(out, "  %-58s %s (%llu)\n", "exceptions thrown after warmup", ok(r.exceptions_after_warmup == 0),
+                     (unsigned long long)r.exceptions_after_warmup);
     std::fprintf(out, "%s\n", r.passed() ? "PASS" : "FAIL");
 }
 
@@ -620,7 +628,7 @@ void write_json(const ReceiverReport& r, std::FILE* out) {
                  "\"recovery_p99_ns\": %llu, \"packets_recovered\": %llu, \"duplicates\": %llu, \"overflow\": %llu, "
                  "\"snapshots_loaded\": %llu, \"checkpoints\": %llu, \"checkpoints_matched\": %llu, \"checkpoints_skipped\": %llu, "
                  "\"final_match\": %s, \"queue_order_checked\": %s, \"kernel_drops\": %llu, \"system_drops\": %lld, "
-                 "\"allocations_after_warmup\": %lld, \"sessions\": %llu, \"sessions_ended\": %llu, \"day_events\": \"%s\"}\n",
+                 "\"allocations_after_warmup\": %lld, \"exceptions_after_warmup\": %lld, \"sessions\": %llu, \"sessions_ended\": %llu, \"day_events\": \"%s\"}\n",
                  r.transport.c_str(), ts_source_name(r.ts_source()), r.passed() ? "true" : "false",
                  r.complete ? "true" : "false", r.stop_reason, (unsigned long long)r.messages,
                  (unsigned long long)r.book_msgs, r.active_seconds,
@@ -636,7 +644,8 @@ void write_json(const ReceiverReport& r, std::FILE* out) {
                  (unsigned long long)r.checkpoints_matched, (unsigned long long)r.checkpoints_skipped,
                  r.final_match ? "true" : "false", r.queue_order_checked ? "true" : "false",
                  (unsigned long long)r.path_drops, (long long)r.system_drops,
-                 r.alloc_counted ? (long long)r.allocations_after_warmup : -1LL, (unsigned long long)r.sessions,
+                 r.alloc_counted ? (long long)r.allocations_after_warmup : -1LL,
+                 r.throws_counted ? (long long)r.exceptions_after_warmup : -1LL, (unsigned long long)r.sessions,
                  (unsigned long long)r.sessions_ended, r.day_events.c_str());
 }
 

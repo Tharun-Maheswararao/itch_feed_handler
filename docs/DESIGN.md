@@ -1236,3 +1236,32 @@ the same ports, and checks that it loads one snapshot, matches every
 checkpoint after it and the final book. All three also pass under
 ThreadSanitizer.
 
+### 19.3 No exceptions after warmup
+
+A `throw` costs a heap allocation (`__cxa_allocate_exception`, which uses
+`malloc`, so the operator-new counter never sees it) and a stack unwind:
+tens of microseconds, even when the exception is caught a frame later and
+nobody outside ever knows. So a hot path must not throw, and like the
+allocation rule this is checked, not assumed.
+
+[`exception_counter.cpp`](../src/exception_counter.cpp), in the same
+`fh_alloc_counter` library, defines `__cxa_throw`, the Itanium C++ ABI
+function every `throw` calls, counts the call, and hands over to the C++
+runtime's own through `dlsym(RTLD_NEXT)`. The receiver reads the count at
+warmup and at the end, as it does for allocations, and **a run that threw
+anything after warmup fails**, caught or not. It prints `exceptions thrown
+after warmup OK (0)` and writes `exceptions_after_warmup` to its JSON.
+
+In CI, the `network` job's runs (clean, loss with re-requests, late join,
+AF_XDP) already fail when `itch_receiver` fails, so every push checks it on
+Linux under recovery as well as clean. `FifoAlloc.ExceptionCounterCountsThrows`
+checks the counter itself, and `FifoAlloc.ReplayThrowsNothing` replays a
+whole synthetic feed through the book with no throw in the process.
+
+Coverage differs by platform. On Linux every throw is counted, including
+those inside libstdc++ (`std::vector::at` out of range, `std::stoi`), which
+reach `__cxa_throw` through the dynamic linker; the test checks that case
+there. On macOS, libc++ binds its own throws to libc++abi directly
+(two-level namespace), so only throws compiled into the program are seen.
+Sanitizer builds leave the counter out, as they do the allocation counter.
+

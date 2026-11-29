@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <stdexcept>
+#include <vector>
 
 #include "fh/book/apply.hpp"
 #include "fh/book/fifo_book.hpp"
@@ -11,6 +13,7 @@
 #include "fh/parser/parser.hpp"
 #include "fh/recovery/snapshot.hpp"
 #include "fh/stats/alloc_counter.hpp"
+#include "fh/stats/exception_counter.hpp"
 #include "fh/testing/itch_writer.hpp"
 
 using namespace fh;
@@ -113,5 +116,37 @@ TEST(FifoAlloc, ClearedBookEqualsAFreshOne) {
     });
     EXPECT_EQ(used->order_hash(), fresh->order_hash());
     EXPECT_EQ(used->hash(), fresh->hash());
+}
+
+// The exception counter sees every throw, caught or not: one from this
+// program's own code everywhere, and on Linux one from inside the C++
+// library too (std::vector::at), which is the kind a hot path would hit.
+TEST(FifoAlloc, ExceptionCounterCountsThrows) {
+    const uint64_t before = exception_count();
+    try {
+        throw std::runtime_error("counted");
+    } catch (const std::exception&) {
+    }
+    EXPECT_EQ(exception_count() - before, 1u);
+#if defined(__linux__)
+    std::vector<int> v(3);
+    volatile std::size_t i = 7;
+    try {
+        (void)v.at(i);
+    } catch (const std::out_of_range&) {
+    }
+    EXPECT_EQ(exception_count() - before, 2u);
+#endif
+}
+
+// The order-level book throws nothing while it runs: the whole synthetic
+// feed, after the book is built, with no exception anywhere in the process.
+TEST(FifoAlloc, ReplayThrowsNothing) {
+    const auto feed = synth::synthetic_feed(200'000, 17, 20, /*wide=*/true);
+    auto book = std::make_unique<FifoBook<true>>(config());
+    const uint64_t before = exception_count();
+    parse_buffer(feed.data(), feed.data() + feed.size(), [&](const Msg& m) { apply(*book, m); });
+    EXPECT_EQ(exception_count() - before, 0u);
+    EXPECT_GT(book->order_count(), 0u);
 }
 

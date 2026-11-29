@@ -10,7 +10,8 @@
 //     assert(fh::allocation_count() == before);
 //
 // Only operator new is counted (not raw malloc), which is what C++ containers
-// and `new` expressions use.
+// and `new` expressions use. The same library counts throws
+// (exception_counter.hpp), which allocate with malloc and so are not seen here.
 #pragma once
 
 #include <cstdint>

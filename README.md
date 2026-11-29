@@ -532,6 +532,11 @@ report lists each day's ITCH system events (`OC|OC`). A receiver restarted
 mid-day joins from a snapshot like a late joiner
 ([DESIGN §19.2](docs/DESIGN.md#192-sessions-day-after-day-and-a-restart-mid-day)).
 
+**No exceptions after warmup.** Next to the allocation count, the receiver
+counts every `throw` in the process (a `__cxa_throw` hook) and fails a run
+that threw anything after warmup, caught or not; the CI network runs check
+it on every push ([DESIGN §19.3](docs/DESIGN.md#193-no-exceptions-after-warmup)).
+
 On Linux, `sudo bench/netns_feed.sh build FILE GOLDEN` runs the same pair in
 two namespaces over multicast (`TRANSPORT=xdp` or `dpdk` with
 `-DFH_ENABLE_XDP=ON` / `-DFH_ENABLE_DPDK=ON`), and

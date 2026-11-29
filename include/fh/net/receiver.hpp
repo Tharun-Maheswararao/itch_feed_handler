@@ -47,7 +47,8 @@ struct ReceiverConfig {
     std::chrono::milliseconds idle_timeout{3'000};    // give up after this long with no packet
     std::chrono::milliseconds recovery_timeout{120'000};  // ... or this long while recovery works on a gap
     uint64_t (*alloc_count)() = nullptr;   // set to fh::allocation_count when linked with fh_alloc_counter
-    uint64_t warmup_messages = 100'000;    // allocations are counted after this many messages
+    uint64_t (*throw_count)() = nullptr;   // fh::exception_count, from the same library
+    uint64_t warmup_messages = 100'000;    // allocations and throws are counted after this many messages
     // Setup (book pools, ring, buffers) takes a few hundred ms. Packets sent
     // before it finishes can overflow the socket buffer, so senders wait for
     // this flag, or for the "receiver ready" line when announce_ready is set.
@@ -98,10 +99,13 @@ struct ReceiverReport {
     int64_t system_drops = -1;    // system-wide UDP buffer drops during the run, -1 if unknown
     bool alloc_counted = false;
     uint64_t allocations_after_warmup = 0;
+    bool throws_counted = false;
+    uint64_t exceptions_after_warmup = 0;  // every throw in the process, caught or not
 
     bool passed() const {
         return complete && (!golden_used || (checkpoints_matched + checkpoints_skipped == checkpoints && final_match)) &&
-               invariants && capacity_ok && (!alloc_counted || allocations_after_warmup == 0);
+               invariants && capacity_ok && (!alloc_counted || allocations_after_warmup == 0) &&
+               (!throws_counted || exceptions_after_warmup == 0);
     }
 };
 

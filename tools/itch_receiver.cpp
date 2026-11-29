@@ -53,6 +53,7 @@
 #include "fh/net/receiver.hpp"
 #include "fh/net/udp_rx.hpp"
 #include "fh/stats/alloc_counter.hpp"
+#include "fh/stats/exception_counter.hpp"
 #if defined(FH_HAVE_XDP)
 #include <arpa/inet.h>
 
@@ -138,6 +139,7 @@ int main(int argc, char** argv) {
         }
 #if defined(FH_HAVE_ALLOC_COUNTER)
         cfg.alloc_count = &allocation_count;
+        cfg.throw_count = &exception_count;
 #endif
         cfg.announce_ready = true;
 

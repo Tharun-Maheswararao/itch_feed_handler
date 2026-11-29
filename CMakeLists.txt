@@ -84,11 +84,12 @@ endif()
 target_link_libraries(fh_core PUBLIC Threads::Threads)
 
 # Replaces global operator new/delete with counting versions (Version 2's
-# zero-allocation proof). Linked only into tests and tools that check it.
+# zero-allocation proof), and counts every throw (__cxa_throw). Linked only into tests and tools that check it.
 # Not in sanitizer builds: their runtimes define operator new themselves
 # (ThreadSanitizer's as a strong symbol, so linking both fails).
 if(NOT FH_SANITIZE)
-  add_library(fh_alloc_counter STATIC src/alloc_counter.cpp)
+  add_library(fh_alloc_counter STATIC src/alloc_counter.cpp src/exception_counter.cpp)
+  target_link_libraries(fh_alloc_counter PUBLIC ${CMAKE_DL_LIBS})
   target_link_libraries(fh_alloc_counter PUBLIC fh_core)
   add_executable(fifo_check tools/fifo_check.cpp)
   target_link_libraries(fifo_check PRIVATE fh_alloc_counter)
