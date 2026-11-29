@@ -561,7 +561,18 @@ TEST_P(Recovery, DuplicatesAndReordering) {
     s.pub.loss.drop_both = 0.002;
     const auto o = run(s);
     expect_verified(o.rep);
-    EXPECT_GT(o.rep.arb.duplicates, o.pub.packets);
+    // Every surplus copy is dropped: one per packet from the other line, plus
+    // the injected duplicates, less the few packets lost on both lines. A
+    // surplus copy counts as a duplicate when its twin was already delivered
+    // and as a buffer duplicate when its twin was still waiting in the
+    // reorder buffer; which of the two depends on thread timing (a loaded
+    // runner buffers more), so only the sum is checked.
+    const auto& a = o.rep.arb;
+    const uint64_t surplus = a.duplicates + a.buffer_dups + a.stale + a.overlaps;
+    const uint64_t sent_extra = o.pub.packets + o.pub.duplicated[0] + o.pub.duplicated[1];
+    EXPECT_LE(surplus, sent_extra);
+    EXPECT_GE(surplus + o.pub.packets / 100, sent_extra);  // both-line loss is 0.2%
+    EXPECT_GT(a.duplicates, 0u);
 }
 
 // The retransmit server ignores everything for its first 120 ms (at 500 K
