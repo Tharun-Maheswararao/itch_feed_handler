@@ -1,0 +1,20 @@
+listening: A=239.1.1.1:31001 (rcvbuf 67108864) B=239.1.1.2:31002 (rcvbuf 67108864), kernel software receive timestamp requested
+receiver ready
+receiver: kernel UDP sockets (recvmmsg), 51.23 s, stopped: end of session
+  packets A 5972306, B 5972303, recovered 83531; heartbeats 0, end of session 6
+  sessions 1 (1 ended); trading-day events OSQ
+  messages 12641797 (book 263250843); duplicates 255895, overlaps 34, buffered 27184, overflow 11435464
+  gaps 2: filled by the other line 0, by re-request 1, by snapshot 1
+    re-request: recovery time p50 167824.7 us, p99 167824.7 us, max 167824.7 us
+    snapshot: recovery time p50 48788.8 ms, max 48788.8 ms
+  recovery: 16 requests, 1808 re-requests sent, 70 retries, 0 exhausted, 83531 packets recovered; snapshots 7 loaded, 0 discarded, 0 failed (195.4 MB)
+  kernel drops: path 155229, system-wide 155229
+  wire to book (kernel software receive timestamp, 555614 samples): p50 5505.02 us, p90 201326.59, p99 349088.98, p99.9 349088.98, max 349088.98
+  complete (every message to end of session)                 OK
+  checkpoints match golden (level digest)                    OK (10 of 251, 241 before a snapshot)
+  final book matches golden (level digest + queue order)     OK
+  invariants                                                 OK
+  no pool overflow                                           OK
+  heap allocations after warmup                              OK (0)
+  exceptions thrown after warmup                             OK (0)
+PASS

@@ -1,0 +1,51 @@
+CPU      Intel(R) Xeon(R) Platinum 8488C (48 physical / 96 logical cores)
+OS       Linux 7.0.0-1018-aws x86_64
+Compiler gcc 13.3.0
+Flags    -O3 -DNDEBUG -Wall -Wextra -Wpedantic -march=native [Release]
+Clock    rdtsc @ 2400.012 MHz (0.42 ns per tick, measured resolution 6.67 ns)
+file     data/12302019.NASDAQ_ITCH50 (8.25 GB)
+queue    spsc (this repo), capacity 16384 slots
+warmup 1 done: 131.62 s
+Run 1 [fast]  wall 131.625 s   2.04 M file msgs/s   2.00 M book msgs/s
+  book msgs 263250843   timed 263250843   mean book update 186.8 ns   ring depth at samples p50 0 p99 1 max 2066
+  latency         p50        p90        p99       p999        max       mean
+  total        373 ns     533 ns     746 ns    1.65 us    1.20 ms     397 ns
+  queue        163 ns     286 ns     366 ns    1.44 us    1.20 ms     211 ns
+  book         173 ns     280 ns     480 ns     640 ns  273.01 us     187 ns
+  book: adds 118631456  exec 5822741  cancel 2787676  delete 114360997  replace 21639067  live 0  peak 1924078  unknown_ref 0  overfill 0
+Run 2 [fast]  wall 131.625 s   2.04 M file msgs/s   2.00 M book msgs/s
+  book msgs 263250843   timed 263250843   mean book update 186.8 ns   ring depth at samples p50 0 p99 1 max 2165
+  latency         p50        p90        p99       p999        max       mean
+  total        373 ns     533 ns     746 ns    1.63 us    1.21 ms     396 ns
+  queue        163 ns     286 ns     366 ns    1.41 us    1.21 ms     209 ns
+  book         176 ns     280 ns     480 ns     626 ns  269.86 us     187 ns
+  book: adds 118631456  exec 5822741  cancel 2787676  delete 114360997  replace 21639067  live 0  peak 1924078  unknown_ref 0  overfill 0
+Run 3 [fast]  wall 131.625 s   2.04 M file msgs/s   2.00 M book msgs/s
+  book msgs 263250843   timed 263250843   mean book update 186.7 ns   ring depth at samples p50 0 p99 1 max 2275
+  latency         p50        p90        p99       p999        max       mean
+  total        373 ns     533 ns     746 ns    1.68 us    1.22 ms     399 ns
+  queue        163 ns     286 ns     366 ns    1.47 us    1.22 ms     212 ns
+  book         173 ns     280 ns     480 ns     626 ns  274.46 us     187 ns
+  book: adds 118631456  exec 5822741  cancel 2787676  delete 114360997  replace 21639067  live 0  peak 1924078  unknown_ref 0  overfill 0
+
+median run by p99 latency: run 2
+Message mix (268744780 messages, 8.25 GB)
+  A     117145568   43.59%
+  D     114360997   42.55%
+  U      21639067    8.05%
+  E       5722824    2.13%
+  I       4024315    1.50%
+  X       2787676    1.04%
+  F       1485888    0.55%
+  P       1218602    0.45%
+  L        215161    0.08%
+  C         99917    0.04%
+  Q         17836    0.01%
+  Y          9013    0.00%
+  H          8966    0.00%
+  R          8906    0.00%
+  J            34    0.00%
+  S             6    0.00%
+  K             3    0.00%
+  V             1    0.00%
+wrote results/v2/net/c7i.metal-24xl/v1/histogram.csv and results/v2/net/c7i.metal-24xl/v1/run_stats.csv
