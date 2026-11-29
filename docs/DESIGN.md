@@ -1168,7 +1168,7 @@ EC2 host, so it runs on demand (benchmark workflow `mode=perfguard`, about
 Checked on Linux: the same build on both sides passes (every metric within
 4%); the slowed build fails on time per message (+24.5%, every head run
 slower than base's median). That machine's clock steps every 41.67 ns, so
-its p50 could not move; EC2's x86 counter has nanosecond resolution.
+its p50 could not move; on EC2 the timer resolves 15 ns (`perfguard` measures it at start).
 
 **On EC2** (`c7i.2xlarge`, CPU 1, 4 rounds of 3 runs per build,
 [run](https://github.com/Tharun-Maheswararao/itch_feed_handler/actions/runs/46228551076),
