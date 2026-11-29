@@ -402,7 +402,7 @@ results: [DESIGN.md sections 15 and 17](docs/DESIGN.md#17-version-2-the-network-
 | **C1** | MoldUDP64 replay publisher: packets sent straight from the file mapping, lines A and B, fixed-rate or timestamp pacing, heartbeats, **seeded loss injection** (drops per line and on both, bursts, duplicates, reordering, dead line) | ✅ |
 | **C2** | receiver: one busy-polling thread arbitrates both lines (first copy of each sequence wins, duplicates and overlaps dropped, reorder buffer), wire-to-book timestamps with their source on every result | ✅ |
 | **C3** | gap recovery off the hot path: other line, then MoldUDP64 re-request, then **book snapshot** resync; retransmit server with retention, request caps and per-client rate limits; a 10-row loss test matrix with 3 seeds each in CI | ✅ |
-| **C4** | kernel bypass behind the same receive interface: **AF_XDP** (XDP program redirects only the feed's ports) and **DPDK** (functional, time-boxed) | ✅ EC2 tables below, one host and two hosts; DPDK on a real NIC: workflow `mode=net2-dpdk`, not yet run |
+| **C4** | kernel bypass behind the same receive interface: **AF_XDP** (XDP program redirects only the feed's ports) and **DPDK** (functional, time-boxed) | ✅ EC2 tables below, one host and two hosts; **DPDK on EC2's ENA card: 4.03 µs p50 across two hosts** |
 
 ```
 itch_publisher ──line A (UDP)──┐                    ┌─ kernel sockets | AF_XDP | DPDK
@@ -453,11 +453,20 @@ workflow `mode=net2`):
 | Receive path | Timestamp source | p50 | p99 | p99.9 | Book after seeded loss |
 |---|---|---:|---:|---:|---|
 | kernel sockets (`recvmmsg`) | kernel software receive | 15.62 µs | 39.94 µs | 56.32 µs | **251 of 251 checkpoints**, 7,914 gaps recovered |
-| **AF_XDP** (copy mode, generic XDP on the ENA interface) | user-space poll | **11.52 µs** | **33.79 µs** | **48.13 µs** | **251 of 251 checkpoints**, 5,587 gaps recovered |
+| AF_XDP (copy mode, generic XDP on the ENA interface) | user-space poll | 11.52 µs | 33.79 µs | 48.13 µs | **251 of 251 checkpoints**, 5,587 gaps recovered |
+| **DPDK** (`net_ena` poll-mode driver on a second ENA interface, [summary](results/v2/net2-dpdk/c7i.2xlarge/SUMMARY.md), workflow `mode=net2-dpdk`) | user-space poll | **4.03 µs** | **12.03 µs** | **17.41 µs** | **251 of 251 checkpoints**, 7,990 gaps recovered |
 
 Over a real network AF_XDP saves about 4 µs at p50 and 6 µs at p99, about
 twice what it saved on one host; the earlier two-host run measured 15.36
-and 11.26 µs at p50. Both stamps are taken on the receiving
+and 11.26 µs at p50. **DPDK cuts the median to a quarter of the socket
+path's** (4.03 against 15.62 µs) and p99 to under a third: the poll-mode
+driver reads the ENA's receive ring directly, on an interface the kernel
+no longer owns (bound to `vfio-pci`), with no interrupt, no socket buffer
+and no system call. Its three clean runs gave p50 3.97–4.22 µs, with zero
+NIC drops. DPDK ran in a later workflow run than the other two rows (with
+the book's prefetch lookahead and huge pages, which move the book's share
+by well under a microsecond); its stamp is a user-space poll stamp, like
+AF_XDP's. Both stamps are taken on the receiving
 host, so no clock synchronisation between the hosts is involved; ENA has
 no hardware timestamping (`ethtool -T`: no PTP clock), so no row says
 "NIC". Zero-copy AF_XDP was not available on this ENA driver, so it ran in

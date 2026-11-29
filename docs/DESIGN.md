@@ -942,7 +942,16 @@ interface for DPDK, so the kernel keeps the first: the workflow's
 `mode=net2-dpdk` creates one on the receiver, binds it to `vfio-pci` (no-IOMMU
 mode, as EC2 has no guest IOMMU) and sends the feed to it, with a static
 neighbour entry on the publisher because nothing answers ARP for an
-interface DPDK owns (AWS_BENCHMARK.md).
+interface DPDK owns (AWS_BENCHMARK.md). On two `c7i.2xlarge` hosts
+([summary](../results/v2/net2-dpdk/c7i.2xlarge/SUMMARY.md)), DPDK's
+`net_ena` driver took the second interface (`vfio-pci`, no-IOMMU, 1,024
+huge pages) and the receiver ran the full day at 2 M msgs/s: **p50 4.03
+µs, p99 12.03 µs, p99.9 17.41 µs** (three clean runs: p50 3.97–4.22 µs),
+against 11.52 / 33.79 µs for AF_XDP and 15.62 / 39.94 µs for kernel
+sockets on the same pair of instance types. Every run passed against the
+golden file, the loss run (7,990 gaps: 6,797 by the other line, 1,193 by
+re-request) and the full-speed run included, with zero NIC drops, zero
+allocations and zero exceptions after warmup.
 `rte_eal_init` pins the calling thread to the main lcore and the book
 thread then inherited that single core (2 ms p50 in the first run, both
 busy loops sharing one core); the receive path restores the original
@@ -1050,8 +1059,8 @@ every feed packet reached the one queue the socket binds, and restored
 afterwards. That run used generic XDP, where zero-copy cannot work at all;
 the two-host script now asks for native-mode, zero-copy AF_XDP (lowering
 the MTU to the 3498 ENA's native XDP allows) and falls back step by step,
-naming the mode that ran, and `mode=net2-dpdk` runs DPDK on a second
-interface. Neither has run on EC2 yet.
+naming the mode that ran (not yet run on EC2), and `mode=net2-dpdk` runs
+DPDK on a second interface (results above, in §17.4).
 
 Every run passed against the golden file, including both loss runs (all
 251 checkpoints with queue order) and both full-speed runs (recovered by

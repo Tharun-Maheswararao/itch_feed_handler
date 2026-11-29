@@ -2,7 +2,12 @@
 """Version 2 latency chart: wire to book, per receive path, log scale.
 
     python3 scripts/plot_net.py --one results/v2/net/c7i.2xlarge \\
-        --two results/v2/net2/c7i.2xlarge --out docs/v2_latency.png
+        --two results/v2/net2/c7i.2xlarge results/v2/net2-dpdk/c7i.2xlarge \\
+        --out docs/v2_latency.png
+
+--one and --two each take one or more results directories (from separate
+workflow runs: net2 and net2-dpdk run apart); each path comes from the first
+directory that has it.
 
 One panel per setup (one host, two hosts). Each line is a receive path's
 latency at every percentile, on a "nines" axis (50%, 90%, 99%, 99.9%, ...),
@@ -35,6 +40,7 @@ INK = "#0b0b0b"
 INK_2 = "#52514e"
 GRID = "#e4e3df"
 PATHS = [("udp", "kernel sockets", SERIES[0]), ("xdp", "AF_XDP", SERIES[1]), ("dpdk", "DPDK", SERIES[2])]
+XMAX = 1.4e5
 NINES = [(0.5, "50%"), (0.9, "90%"), (0.99, "99%"), (0.999, "99.9%"), (0.9999, "99.99%"), (0.99999, "99.999%")]
 
 
@@ -115,32 +121,32 @@ def v1_series(d):
     return xs, ys
 
 
-def panel(ax, d, title, with_v1):
+def panel(ax, dirs, title, with_v1):
     notes = []
     if with_v1:
-        v1 = v1_series(d)
+        v1 = next((v for v in (v1_series(d) for d in dirs) if v), None)
         if v1:
             ax.plot(*v1, color=INK_2, linewidth=1.4, linestyle=(0, (1, 1.5)), label="Version 1 file replay (parse to book)")
-    for i, (key, name, color) in enumerate(PATHS):
-        s = path_series(d, key)
+    for key, name, color in PATHS:
+        s = next((x for x in (path_series(d, key) for d in dirs) if x), None)
         if not s:
             continue
         xs, ys, full, max_ns = s
+        # The maximum goes in the legend: with three lines ending close
+        # together, labels at the line ends overlap.
+        label = f"{name} (max {fmt_ns(max_ns)})"
         if full:
-            ax.plot(xs, ys, color=color, label=name)
+            ax.plot(xs, ys, color=color, label=label)
         else:
             ax.plot(xs, ys, color=color, linestyle=(0, (4, 2)), marker="o", markersize=4,
-                    label=f"{name} (p50, p90, p99, p99.9 only)")
+                    label=f"{label}, p50 to p99.9 only")
             notes.append(name)
-        # Lines often end close together: stagger the labels (first above, then below).
-        ax.annotate(f"max {fmt_ns(max_ns)}", (xs[-1], ys[-1]), xytext=(6, 8 if i % 2 == 0 else -8),
-                    textcoords="offset points", fontsize=7.5, color=color, va="center")
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.xaxis.set_major_locator(FixedLocator([nines_x(q) for q, _ in NINES]))
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _p: dict((round(nines_x(q)), l) for q, l in NINES).get(round(v), "")))
     ax.xaxis.set_minor_locator(NullLocator())
-    ax.set_xlim(1.8, 1.4e5)
+    ax.set_xlim(1.8, XMAX)
     ax.yaxis.set_major_formatter(FuncFormatter(fmt_ns))
     ax.set_xlabel("percentile")
     ax.set_title(title)
@@ -150,8 +156,8 @@ def panel(ax, d, title, with_v1):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--one", help="one-host results directory (bench/net_benchmark.sh)")
-    ap.add_argument("--two", help="two-host results directory (bench/net_two_host.sh)")
+    ap.add_argument("--one", nargs="+", help="one-host results directories (bench/net_benchmark.sh)")
+    ap.add_argument("--two", nargs="+", help="two-host results directories (bench/net_two_host.sh)")
     ap.add_argument("--out", default="docs/v2_latency.png")
     a = ap.parse_args()
     panels = [(d, t, v1) for d, t, v1 in [(a.one, "One host: two namespaces, multicast over a veth", True),
@@ -165,8 +171,8 @@ def main():
     axes[0][0].set_ylabel("wire to book latency (log scale)")
     fig.suptitle("Version 2: latency at each percentile, full Nasdaq day at 2 M msgs/s, clean runs merged",
                  x=0.01, ha="left", fontsize=13, fontweight="bold", color=INK)
-    fig.text(0.01, 0.01, "Kernel sockets: kernel software receive stamp. AF_XDP: user-space poll stamp (later, so the "
-             "comparison favours sockets). Version 1: parser stamp, cycle counter.", fontsize=8, color=INK_2)
+    fig.text(0.01, 0.01, "Kernel sockets: kernel software receive stamp. AF_XDP and DPDK: user-space poll stamp (later, "
+             "so the comparison favours sockets). Version 1: parser stamp, cycle counter.", fontsize=8, color=INK_2)
     fig.tight_layout(rect=(0, 0.04, 1, 0.94))
     fig.savefig(a.out)
     print(f"wrote {a.out}")
