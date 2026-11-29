@@ -1,0 +1,32 @@
+EAL: Detected CPU lcores: 8
+EAL: Detected NUMA nodes: 1
+EAL: Detected shared linkage of DPDK
+EAL: Multi-process socket /var/run/dpdk/fh/mp_socket
+EAL: Selected IOVA mode 'PA'
+EAL: VFIO support initialized
+EAL: Using IOMMU type 8 (No-IOMMU)
+EAL: Probe PCI driver: net_ena (1d0f:ec20) device: 0000:28:00.0 (socket 0)
+ena_get_metrics_entries(): 0x6 customer metrics are supported
+TELEMETRY: No legacy callbacks, legacy socket not created
+listening: DPDK (net_ena, port 0), ports A 31001 B 31002
+receiver ready
+ena_rx_queue_release(): Rx queue 0:0 released
+ena_tx_queue_release(): Tx queue 0:0 released
+receiver: DPDK (net_ena, port 0), 50.52 s, stopped: end of session
+  packets A 5951218, B 5951205, recovered 187488; heartbeats 0, end of session 6
+  sessions 1 (1 ended); trading-day events OSQ
+  messages 9357622 (book 263250843); duplicates 131753, overlaps 265, buffered 77538, overflow 11644653
+  gaps 6: filled by the other line 0, by re-request 5, by snapshot 1
+    re-request: recovery time p50 13369.3 us, p99 16515.1 us, max 438402.3 us
+    snapshot: recovery time p50 47309.1 ms, max 47309.1 ms
+  recovery: 56 requests, 3700 re-requests sent, 83 retries, 0 exhausted, 187488 packets recovered; snapshots 5 loaded, 0 discarded, 0 failed (130.7 MB)
+  kernel drops: path 0, system-wide 0
+  wire to book (user-space poll timestamp, 244490 samples): p50 25165.82 us, p90 73400.32, p99 138412.03, p99.9 153814.23, max 153814.23
+  complete (every message to end of session)                 OK
+  checkpoints match golden (level digest)                    OK (7 of 251, 244 before a snapshot)
+  final book matches golden (level digest + queue order)     OK
+  invariants                                                 OK
+  no pool overflow                                           OK
+  heap allocations after warmup                              OK (0)
+  exceptions thrown after warmup                             OK (0)
+PASS
