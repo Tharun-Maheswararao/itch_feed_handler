@@ -1,0 +1,26 @@
+libbpf: elf: skipping unrecognized data section(7) xdp_metadata
+libbpf: elf: skipping unrecognized data section(7) xdp_metadata
+libxdp: No bpffs found at /sys/fs/bpf
+libxdp: Can't use dispatcher without a working bpffs
+libxdp: Falling back to loading single prog without dispatcher
+libbpf: elf: skipping unrecognized data section(7) xdp_metadata
+listening: AF_XDP (copy mode, generic XDP on vrx queue 0), ports A 31001 B 31002
+receiver ready
+receiver: AF_XDP (copy mode, generic XDP on vrx queue 0), 148.45 s, stopped: end of session
+  packets A 6000028, B 6000029, recovered 176621; heartbeats 0, end of session 6
+  sessions 1 (1 ended); trading-day events OSQ
+  messages 6763557 (book 263250843); duplicates 143817, overlaps 1039, buffered 55685, overflow 11804859
+  gaps 2: filled by the other line 0, by re-request 1, by snapshot 1
+    re-request: recovery time p50 223357.6 us, p99 223357.6 us, max 223357.6 us
+    snapshot: recovery time p50 146346.0 ms, max 146346.0 ms
+  recovery: 26 requests, 3073 re-requests sent, 101 retries, 0 exhausted, 176621 packets recovered; snapshots 2 loaded, 0 discarded, 0 failed (25.0 MB)
+  kernel drops: path 99781, system-wide 0
+  wire to book (user-space poll timestamp, 225116 samples): p50 16515.07 us, p90 50331.65, p99 132120.58, p99.9 159383.55, max 161418.16
+  complete (every message to end of session)                 OK
+  checkpoints match golden (level digest)                    OK (5 of 251, 246 before a snapshot)
+  final book matches golden (level digest + queue order)     OK
+  invariants                                                 OK
+  no pool overflow                                           OK
+  heap allocations after warmup                              OK (0)
+  exceptions thrown after warmup                             OK (0)
+PASS
