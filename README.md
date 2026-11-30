@@ -12,6 +12,18 @@ The optimized book is checked against a deliberately simple golden model
 **after every one of the 263 M book messages**, using a running hash of book
 state.
 
+Later versions publish the book over the network and then receive the feed
+over a real network, as a production feed handler does. At a glance:
+
+| Part | What it adds | Headline result |
+|---|---|---|
+| [Version 1](#results) | file replay: parser, lock-free SPSC ring, book builder | **466 ns p50, 3.09 µs p99** parse to book at 2 M msgs/s; 7.69 M msgs/s unpaced; pinned `c7i.2xlarge` |
+| [Stage B](#stage-b-lock-free-vs-the-alternatives) | this ring against Rigtorp's SPSCQueue, Boost.Lockfree and a mutex queue | across cores **+17% over Rigtorp, +27% over Boost**; [across sockets](#same-core-different-cores-different-sockets-bare-metal-2-sockets) (bare-metal 2-socket `c7i.metal-48xl`) **+55% and +94%** |
+| [Version 1.1](#version-11-publishing-the-book-over-the-network) | book snapshots streamed over **ZeroMQ PUB + Protobuf** | no measurable latency cost (p99 2.61 µs off, 2.51–2.64 µs on); 0 of 761 snapshots missed |
+| [Version 2, C0](#version-2-the-book-over-a-real-network-path-stage-c) | **order-level FIFO book**: every order's queue position, zero heap allocations | within 2% of Version 1's aggregated book (102.2 vs 100.6 ns per message) |
+| [Version 2, C1–C4](#version-2-the-book-over-a-real-network-path-stage-c) | MoldUDP64 over redundant A/B lines, gap recovery, **AF_XDP and DPDK** kernel bypass | **3.65 µs p50 wire to book** with AF_XDP across two bare-metal hosts (4.99 µs with kernel sockets); DPDK 4.03 µs on two VMs; book exact under injected loss |
+| [Hardening](docs/DESIGN.md#19-production-hardening) and [PerfGuard](docs/DESIGN.md#18-perfguard-performance-gates-in-ci) | live counters, day-after-day sessions, no exceptions after warmup, bit-for-bit record/replay; CI gates on allocations, instruction count and EC2 timing | 251 of 251 checkpoints and 0 allocations in every network run |
+
 ## Results
 
 Pinned-core run on Linux, produced by the [Linux benchmark workflow](.github/workflows/benchmark.yml)
