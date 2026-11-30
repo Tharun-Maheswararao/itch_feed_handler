@@ -208,7 +208,7 @@ aws ec2 describe-instances --region us-east-1 --filters Name=tag:Project,Values=
 |---|---|
 | `net` or `net2` step stopped by its 150-minute limit | Some run never finished. Every run's logs are in the `linux-net-<run id>` (or `linux-net2-…`) artifact, uploaded even after a timeout: `logs/<run>/receiver.txt` gives the stop reason. A run is also capped at 25 minutes (`RUN_TIMEOUT`) |
 | `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The OIDC subject in the role's trust policy must match what GitHub sends. Check with `gh api repos/OWNER/REPO/actions/oidc/customization/sub`: repos with `use_immutable_subject` send `repo:OWNER@ID/REPO@ID:ref:refs/heads/main`. Re-running `setup_aws.sh` writes the right one. The workflow must also run from `main`, and `AWS_ROLE_ARN` must be the ARN the script printed |
-| `VcpuLimitExceeded` | Request the quota increase printed by the setup script |
+| `VcpuLimitExceeded` | Request the quota increase printed by the setup script. Two `c7i.metal-24xl` (`net2`) need 192 vCPUs, exactly the usual 192-vCPU "Running On-Demand Standard instances" quota, so any other running instance of those families (even a 2-vCPU `t4g.micro`) blocks the second host: stop it for the run or raise the quota |
 | `UnauthorizedOperation` on `RunInstances` | The instance type is not in the allowed list in `permissions-policy.json`. Add it and re-run `setup_aws.sh` |
 | `InsufficientInstanceCapacity` | Retry later, or re-run the setup script with `INSTANCE_TYPE=c7i.4xlarge` to choose a subnet in a different AZ |
 | Runner never registers (start job times out) | Re-run with `runner-debug: true` added to the start step to see the instance console |

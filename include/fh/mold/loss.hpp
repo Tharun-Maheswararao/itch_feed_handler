@@ -52,9 +52,13 @@ struct LossConfig {
 
     uint64_t kill_from[2] = {kNever, kNever};  // the line goes silent from this packet index on
 
+    // The first N end-of-session packets on each line are lost: a receiver
+    // that misses the close of the day must still learn where it ends.
+    uint32_t drop_ends = 0;
+
     bool any() const {
         return drop[0] > 0 || drop[1] > 0 || drop_both > 0 || (burst_rate > 0 && burst_len > 0) || duplicate > 0 ||
-               reorder > 0 || !drop_ranges.empty() || kill_from[0] != kNever || kill_from[1] != kNever;
+               reorder > 0 || !drop_ranges.empty() || kill_from[0] != kNever || kill_from[1] != kNever || drop_ends > 0;
     }
 };
 

@@ -63,6 +63,7 @@ struct Scenario {
     bool server_dead = false;                  // ... or for the whole run
     std::chrono::milliseconds snapshot_delay{0};  // snapshot server sleeps this long before serving
     bool snapshot_follow = false;
+    bool linger = false;  // after run(), repeat end of session until the receiver is done (as itch_publisher does)
 };
 
 struct Outcome {
@@ -108,7 +109,11 @@ Outcome run(Scenario s) {
     Outcome o;
     std::atomic<bool> ready{false};
     s.rx.ready = &ready;
-    std::thread t([&] { o.rep = net::run_receiver(rx, s.rx); });
+    std::atomic<bool> rx_done{false};
+    std::thread t([&] {
+        o.rep = net::run_receiver(rx, s.rx);
+        rx_done.store(true, std::memory_order_release);
+    });
     while (!ready.load(std::memory_order_acquire)) std::this_thread::yield();
     std::thread revive;
     if (rts && s.server_down.count())
@@ -117,6 +122,11 @@ Outcome run(Scenario s) {
             rts->set_down(false);
         });
     o.pub = p.run();
+    while (s.linger && !rx_done.load(std::memory_order_acquire)) {
+        p.repeat_end_of_session();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (s.linger) o.pub = p.stats();
     t.join();
     if (revive.joinable()) revive.join();
     if (rts) {
@@ -663,6 +673,49 @@ TEST(RecoveryLimits, UnrecoverableGapEndsTheRunInsteadOfHanging) {
 // A snapshot server that takes longer to answer than the recovery timeout
 // (on EC2 it replays the whole day first, about 70 s): the download in
 // progress counts as progress, so the receiver waits for it and completes.
+// Packets in the feed at the publisher's default payload.
+uint64_t feed_packets() {
+    const auto& f = feed();
+    const uint8_t* p = f.bytes.data();
+    uint64_t n = 0;
+    while (p < f.bytes.data() + f.bytes.size() && mold::take(p, f.bytes.data() + f.bytes.size(), mold::kDefaultPayload).count)
+        ++n;
+    return n;
+}
+
+// The close of the day lost on both lines: the last 20 data packets and every
+// end-of-session packet of the burst run() sends. Nothing after them reveals
+// the tail, so only the end of session repeated while the publisher lingers
+// tells the receiver where the session ends. (Found at full speed on two
+// c7i.metal-24xl hosts: the receiver stopped "idle before end of session".)
+Scenario lost_close() {
+    Scenario s;
+    s.retransmit = true;
+    const uint64_t n = feed_packets();
+    s.pub.loss.drop_ranges.push_back({n - 20, n - 1, 3});
+    s.pub.loss.drop_ends = 3;
+    s.pub.heartbeat = std::chrono::milliseconds(100);
+    return s;
+}
+
+TEST(RecoveryLimits, LostCloseOfTheDayIsRecoveredFromTheRepeatedEnd) {
+    Scenario s = lost_close();
+    s.linger = true;
+    const auto o = run(s);
+    expect_verified(o.rep);
+    EXPECT_GE(o.rep.gaps_by_retransmit, 1u);  // the tail came back by re-request
+    EXPECT_EQ(o.pub.ends_dropped, 6u);  // the burst, on both lines
+    EXPECT_GE(o.pub.ends, 2u);          // at least one repeat on each line got through
+    EXPECT_TRUE(o.rep.passed());
+}
+
+TEST(RecoveryLimits, WithoutTheRepeatALostCloseIsNeverNoticed) {
+    const auto o = run(lost_close());
+    EXPECT_FALSE(o.rep.complete);
+    EXPECT_EQ(o.rep.stop_reason, "idle before end of session");
+    EXPECT_FALSE(o.rep.passed());
+}
+
 TEST(RecoveryLimits, ASlowSnapshotIsWaitedFor) {
     Scenario s;
     s.retransmit = s.snapshot = true;

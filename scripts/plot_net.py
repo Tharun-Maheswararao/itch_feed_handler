@@ -3,7 +3,9 @@
 
     python3 scripts/plot_net.py --one results/v2/net/c7i.2xlarge \\
         --two results/v2/net2/c7i.2xlarge results/v2/net2-dpdk/c7i.2xlarge \\
-        --out docs/v2_latency.png
+        --host c7i.2xlarge --out docs/v2_latency.png
+    python3 scripts/plot_net.py --one results/v2/net/c7i.metal-24xl \\
+        --two results/v2/net2/c7i.metal-24xl --host c7i.metal-24xl --out docs/v2_latency_metal.png
 
 --one and --two each take one or more results directories (from separate
 workflow runs: net2 and net2-dpdk run apart); each path comes from the first
@@ -159,6 +161,7 @@ def main():
     ap.add_argument("--one", nargs="+", help="one-host results directories (bench/net_benchmark.sh)")
     ap.add_argument("--two", nargs="+", help="two-host results directories (bench/net_two_host.sh)")
     ap.add_argument("--out", default="docs/v2_latency.png")
+    ap.add_argument("--host", default="", help="instance type named in the title, e.g. c7i.metal-24xl")
     a = ap.parse_args()
     panels = [(d, t, v1) for d, t, v1 in [(a.one, "One host: two namespaces, multicast over a veth", True),
                                          (a.two, "Two hosts: EC2 to EC2 over the VPC (ENA), unicast", False)] if d]
@@ -169,7 +172,8 @@ def main():
     for ax, (d, title, v1) in zip(axes[0], panels):
         panel(ax, d, title, v1)
     axes[0][0].set_ylabel("wire to book latency (log scale)")
-    fig.suptitle("Version 2: latency at each percentile, full Nasdaq day at 2 M msgs/s, clean runs merged",
+    host = f" on {a.host}" if a.host else ""
+    fig.suptitle(f"Version 2{host}: latency at each percentile, full Nasdaq day at 2 M msgs/s, clean runs merged",
                  x=0.01, ha="left", fontsize=13, fontweight="bold", color=INK)
     fig.text(0.01, 0.01, "Kernel sockets: kernel software receive stamp. AF_XDP and DPDK: user-space poll stamp (later, "
              "so the comparison favours sockets). Version 1: parser stamp, cycle counter.", fontsize=8, color=INK_2)

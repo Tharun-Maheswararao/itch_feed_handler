@@ -787,7 +787,7 @@ snapshot server  ──── book snapshot (TCP) ────┘   │  recover
 | 1,400-byte payload limit | under a standard 1,500-byte MTU with IP and UDP headers, about 40 messages per packet |
 | Loss injection in the publisher, not `tc netem` | deterministic and identical on every host, Mac included. Each packet consumes a fixed number of random draws per line whatever happens to it, so the same seed gives the same drops, and changing line B's settings never shifts line A's decisions (both tested) |
 | Every non-send action logged with its sequence range | tests assert that what a line is missing is exactly what the log says was dropped |
-| Heartbeat when a line is idle for a second, end of session ×3 | a receiver can tell a quiet line from a dead one, and the heartbeat's sequence (the next message) reveals a lost tail |
+| Heartbeat when a line is idle for a second; end of session ×3, then once a second while the recovery servers linger | a receiver can tell a quiet line from a dead one, and the heartbeat's or end of session's sequence (the next message) reveals a lost tail. Three end-of-session packets alone were not enough: see the bare-metal finding in §17.3 |
 
 Checked: decoding every packet and concatenating the blocks reproduces the
 file byte for byte (in memory, and through sockets plus the arbiter with
@@ -917,6 +917,30 @@ runs on small hosts. The same run's AF_XDP ring (4 K entries) overflowed
 whenever the book thread paused to walk the queues for verification (1.4 M
 drops, all recovered); the default is now 16 K entries over a 64 MB UMEM,
 about what the socket path's 64 MB receive buffer holds.
+
+The bare-metal two-host run (two `c7i.metal-24xl`) found a third case, in
+its AF_XDP full-speed run: the publisher sent 13 M msgs/s, the receiver
+dropped 3.7 M packets and filled 29 gaps by re-request (5.5 M packets), and
+then stopped with "idle before end of session". It had delivered everything
+up to the highest sequence it knew of and matched all 251 checkpoints, but
+the close of the day, the last data packets and all three end-of-session
+packets, had been lost on both lines, and nothing after them told the
+receiver the tail existed. A heartbeat would have, but the publisher sent
+none after the end of session; it sent three end-of-session packets 1 ms
+apart and then only answered re-requests. After the close, end of session
+now plays the heartbeat's part: `Publisher::repeat_end_of_session()` sends
+one per heartbeat interval on
+each live line for as long as `itch_publisher` lingers (and the scripts keep
+it lingering until the receiver is done). Its sequence, one past the last
+message, opens a gap that recovery fills. `LossConfig::drop_ends`
+(`--drop-ends N`) loses the first N end-of-session packets per line, and
+`RecoveryLimits.LostCloseOfTheDayIsRecoveredFromTheRepeatedEnd` drops the
+last 20 data packets and the whole end-of-session burst on both lines: the
+repeat recovers the tail and the book verifies; its twin without the repeat
+stops exactly as the EC2 run did. The receiver never reported a wrong
+book: it failed the final-book check rather than claim a complete day.
+Every earlier full-speed run had received at least one of the three
+end-of-session packets, which is why this had not shown up.
 
 Test matrix ([`test_net.cpp`](../tests/test_net.cpp)), every row with three
 loss seeds, over loopback; each must end with every checkpoint matching:
@@ -1112,6 +1136,61 @@ as often, and the slow cluster passes 50%, so the median jumps across.
 The p90s were already milliseconds in both setups. So the median of a loss
 run is not a latency figure; the clean runs are, and the loss runs prove the
 book.
+
+**On bare metal** (`c7i.metal-24xl`, 48 physical cores, no hypervisor, the
+same Xeon 8488C; same day, rate, pinning and method, current code with the
+lookahead and huge pages; one host
+[summary](../results/v2/net/c7i.metal-24xl/SUMMARY.md), two hosts
+[summary](../results/v2/net2/c7i.metal-24xl/SUMMARY.md)):
+
+| Path | Stamp | p50 | p99 | p99.9 | Max (median of runs) |
+|---|---|---:|---:|---:|---:|
+| Version 1 file replay, parse to book | cycle counter | 0.37 µs | 0.75 µs | 1.65 µs | 1.21 ms |
+| kernel sockets, one host | kernel software receive | 4.99 µs | 8.96 µs | 12.54 µs | 178 µs |
+| AF_XDP, one host (generic XDP, veth) | user-space poll | 3.46 µs | 7.81 µs | 11.52 µs | 148 µs |
+| kernel sockets, two hosts | kernel software receive | 4.99 µs | 9.73 µs | 14.34 µs | 92 µs |
+| AF_XDP, two hosts (native XDP on ENA, copy mode) | user-space poll | 3.65 µs | 8.45 µs | 12.29 µs | 94 µs |
+
+| Same path, VM → bare metal | p50 | p99 |
+|---|---|---|
+| Version 1 file replay | 0.47 → 0.37 µs | 4.69 → 0.75 µs |
+| kernel sockets, one host | 6.78 → 4.99 µs | 16.13 → 8.96 µs |
+| AF_XDP, one host | 5.12 → 3.46 µs | 14.08 → 7.81 µs |
+| kernel sockets, two hosts | 15.62 → 4.99 µs | 39.94 → 9.73 µs |
+| AF_XDP, two hosts | 11.52 → 3.65 µs | 33.79 → 8.45 µs |
+
+What changes and what does not:
+
+* **The network's cost was mostly the VM.** On the VM, going from one host
+  to two added 8.8 µs at p50 to sockets and 6.4 µs to AF_XDP; on bare metal
+  it adds 0 and 0.2 µs, and under 1 µs at p99. The software path on one
+  host (veth, namespaces) and the ENA path between two hosts now cost about
+  the same. The runs do not separate the parts of the VM's cost (vCPU
+  scheduling, interrupt delivery through the hypervisor, the virtualised
+  ENA path), and the bare-metal hosts were not in a cluster placement
+  group either, so this is the cost of that VM setup, not of any one cause.
+* **AF_XDP's saving stays about 1.3–1.5 µs at p50 and 1.2 µs at p99** on
+  bare metal, in both setups; on the VM it grew to 4–6 µs across two hosts,
+  which is consistent with the VM's extra per-packet cost falling mostly on
+  the kernel's receive path.
+* **Version 1's p99 falls 6×** (4.69 → 0.75 µs) while its p50 falls 20%:
+  the VM's tail was interference, the same effect section 7 measured on an
+  unpinned Mac. Its extreme tail (beyond 99.99%) is now above the network
+  paths' (max 1.21 ms), which may be the file's pages being faulted in
+  from the mapping, a cost the network paths do not have; not checked.
+* **AF_XDP on two bare-metal hosts (3.65 µs) is below DPDK on two VMs
+  (4.03 µs).** Different machines: DPDK was not run on bare metal, so this
+  does not rank the two.
+* **Recovery.** Re-request recovery p50 is 1.1–1.3 ms everywhere. Its p99 is
+  about 5 ms for AF_XDP against 55–58 ms for sockets, the same order as on
+  the VM (10–19 against 111–132 ms). Not explained yet: the socket path's
+  loss runs also have more gaps filled by the other line, so the two paths
+  do not see the same gaps.
+* **Full speed:** three of four runs ended with a verified book; the fourth
+  (two hosts, AF_XDP) found the lost-close bug described in §17.3, fixed
+  since.
+
+![Version 2 latency on bare metal](v2_latency_metal.png)
 
 ## 18. PerfGuard: performance gates in CI
 

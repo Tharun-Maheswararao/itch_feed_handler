@@ -14,6 +14,7 @@
 // Loss injection (seeded; the same seed drops the same packets):
 //   --seed N  --drop-a P  --drop-b P  --drop-both P  --burst-rate P --burst-len N
 //   --duplicate P  --reorder P  --drop-range FIRST-LAST[:a|b|ab]  --kill-a PACKET  --kill-b PACKET
+//   --drop-ends N         lose the first N end-of-session packets on each line
 //   --log FILE            every non-send action: packet seq count line action
 //
 // Recovery services (Stage C3), on the same host as the publisher:
@@ -23,7 +24,8 @@
 //   --snapshot-listen HOST:PORT     serve order-level book snapshots (TCP)
 //   --snapshot-follow               keep the snapshot replica at the live edge (one busy thread),
 //                                   so snapshots need no replay
-//   --linger-ms N                   keep serving after the end of session (default 3000);
+//   --linger-ms N                   keep serving after the end of session (default 3000), repeating
+//                                   end of session once per heartbeat interval meanwhile;
 //                                   SIGINT or SIGTERM ends the linger early
 #include <atomic>
 #include <csignal>
@@ -54,7 +56,8 @@ int usage() {
                  "usage: itch_publisher FILE --line-a HOST:PORT --line-b HOST:PORT [--rate R | --speedup X]\n"
                  "       [--session S] [--payload N] [--heartbeat-ms N] [--interface IP] [--ttl N] [--sndbuf B]\n"
                  "       [--seed N] [--drop-a P] [--drop-b P] [--drop-both P] [--burst-rate P --burst-len N]\n"
-                 "       [--duplicate P] [--reorder P] [--drop-range F-L[:a|b|ab]] [--kill-a K] [--kill-b K] [--log FILE]\n");
+                 "       [--duplicate P] [--reorder P] [--drop-range F-L[:a|b|ab]] [--kill-a K] [--kill-b K]\n"
+                 "       [--drop-ends N] [--log FILE]\n");
     return 2;
 }
 
@@ -108,6 +111,7 @@ int main(int argc, char** argv) {
             else if (a == "--drop-range") cfg.loss.drop_ranges.push_back(parse_range(val()));
             else if (a == "--kill-a") cfg.loss.kill_from[0] = std::stoull(val());
             else if (a == "--kill-b") cfg.loss.kill_from[1] = std::stoull(val());
+            else if (a == "--drop-ends") cfg.loss.drop_ends = static_cast<uint32_t>(std::stoul(val()));
             else if (a == "--log") log_path = val();
             else if (a == "--retransmit-listen") retransmit_listen = val();
             else if (a == "--retention") rt.retention = std::stoull(val());
@@ -153,8 +157,13 @@ int main(int argc, char** argv) {
         // script that knows when its receiver is done ends this early with
         // SIGINT/SIGTERM.
         const auto linger_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(linger_ms);
-        while ((rts || snaps) && !g_stop && std::chrono::steady_clock::now() < linger_end)
+        // End of session goes out again once per heartbeat interval, so a
+        // receiver that lost the close of the day on both lines learns where
+        // the session ends and re-requests the tail.
+        while ((rts || snaps) && !g_stop && std::chrono::steady_clock::now() < linger_end) {
+            pub.repeat_end_of_session();
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
 
         std::printf("published %llu messages in %llu packets, %.2f s, %.0f msgs/s\n",
                     (unsigned long long)st.messages, (unsigned long long)st.packets, st.seconds, st.msgs_per_sec());
@@ -164,7 +173,8 @@ int main(int argc, char** argv) {
                         (unsigned long long)st.sent[l], (unsigned long long)st.dropped[l],
                         (unsigned long long)st.duplicated[l], (unsigned long long)st.delayed[l]);
         }
-        std::printf("  heartbeats %llu, send errors %llu, loss seed %llu\n", (unsigned long long)st.heartbeats,
+        std::printf("  heartbeats %llu, end of session %llu, send errors %llu, loss seed %llu\n",
+                    (unsigned long long)st.heartbeats, (unsigned long long)pub.stats().ends,
                     (unsigned long long)st.send_errors, (unsigned long long)cfg.loss.seed);
         if (rts) {
             rts->stop();

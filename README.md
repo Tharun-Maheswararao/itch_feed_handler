@@ -403,7 +403,7 @@ results: [DESIGN.md sections 15 and 17](docs/DESIGN.md#17-version-2-the-network-
 | **C1** | MoldUDP64 replay publisher: packets sent straight from the file mapping, lines A and B, fixed-rate or timestamp pacing, heartbeats, **seeded loss injection** (drops per line and on both, bursts, duplicates, reordering, dead line) | ✅ |
 | **C2** | receiver: one busy-polling thread arbitrates both lines (first copy of each sequence wins, duplicates and overlaps dropped, reorder buffer), wire-to-book timestamps with their source on every result | ✅ |
 | **C3** | gap recovery off the hot path: other line, then MoldUDP64 re-request, then **book snapshot** resync; retransmit server with retention, request caps and per-client rate limits; a 10-row loss test matrix with 3 seeds each in CI | ✅ |
-| **C4** | kernel bypass behind the same receive interface: **AF_XDP** (XDP program redirects only the feed's ports) and **DPDK** (functional, time-boxed) | ✅ EC2 tables below, one host and two hosts; **DPDK on EC2's ENA card: 4.03 µs p50 across two hosts** |
+| **C4** | kernel bypass behind the same receive interface: **AF_XDP** (XDP program redirects only the feed's ports) and **DPDK** (functional, time-boxed) | ✅ EC2 tables below, one host and two hosts; **DPDK on EC2's ENA card: 4.03 µs p50 across two hosts; AF_XDP across two bare-metal hosts: 3.65 µs** |
 
 ```
 itch_publisher ──line A (UDP)──┐                    ┌─ kernel sockets | AF_XDP | DPDK
@@ -444,7 +444,7 @@ groups; median of three clean runs;
 * **Full speed** (the publisher sends 6–12 M msgs/s, more than a 4-core host
   receives): hundreds of thousands of packets dropped, filled by re-requests
   and snapshot resyncs, and the book still matches at the end. A recovery
-  stress test, not a throughput figure.
+  stress test, not a throughput figure (on bare metal it found a bug, below).
 
 **Across two EC2 hosts** (`c7i.2xlarge` to `c7i.2xlarge` over the VPC, ENA
 network card, the lines unicast to two ports on the receiver; same day,
@@ -479,6 +479,51 @@ so every feed packet reached the socket's queue.
 The chart is drawn by [`scripts/plot_net.py`](scripts/plot_net.py) from the
 receiver's full histograms (`--histogram`), the three clean runs of each
 path merged.
+
+**On bare metal** (`c7i.metal-24xl`: no hypervisor, the same Xeon 8488C;
+same day, rate and method; one host
+[summary](results/v2/net/c7i.metal-24xl/SUMMARY.md), two hosts
+[summary](results/v2/net2/c7i.metal-24xl/SUMMARY.md)):
+
+| Receive path | Timestamp source | p50 | p99 | p99.9 | Book after seeded loss |
+|---|---|---:|---:|---:|---|
+| Version 1 file replay (reference) | cycle counter | 0.37 µs | 0.75 µs | 1.65 µs | reference |
+| kernel sockets, one host | kernel software receive | 4.99 µs | 8.96 µs | 12.54 µs | **251 of 251 checkpoints**, 2,399 gaps recovered |
+| AF_XDP, one host (generic XDP on veth) | user-space poll | 3.46 µs | 7.81 µs | 11.52 µs | **251 of 251 checkpoints**, 1,242 gaps recovered |
+| kernel sockets, two hosts | kernel software receive | 4.99 µs | 9.73 µs | 14.34 µs | **251 of 251 checkpoints**, 2,533 gaps recovered |
+| **AF_XDP, two hosts** (native XDP on ENA, copy mode) | user-space poll | **3.65 µs** | **8.45 µs** | **12.29 µs** | **251 of 251 checkpoints**, 1,256 gaps recovered |
+
+* **Bare metal is about 3× faster than the VM across two hosts at p50 and
+  4× at p99** (sockets 15.62 → 4.99 µs at p50, AF_XDP 11.52 → 3.65 µs), and
+  roughly halves the one-host p99 and p99.9. Version 1's p99 drops from 4.69 to 0.75 µs: most of the
+  VM's tail was the VM.
+* **Across two bare-metal hosts the network adds almost nothing**: two hosts
+  are within 0.2 µs of one host at p50 and within 1 µs at p99. On the VM the
+  network added 6–9 µs, so that cost was virtualisation, not the wire.
+* **AF_XDP on bare metal (3.65 µs) is below DPDK on the VM (4.03 µs)**, but
+  that compares different machines; DPDK was not run on bare metal.
+* AF_XDP fills gaps faster: its re-request recovery p99 is about 5 ms against
+  55–58 ms for sockets, the same pattern as on the VM (10–19 against
+  111–132 ms). Not explained yet.
+* **The full-speed stress test found a bug**, now fixed. In the two-host
+  AF_XDP run (publisher unpaced, 3.7 M packets dropped at the receiver) the
+  close of the day was lost on both lines, end-of-session packets included,
+  and the receiver stopped after 10 s idle with an unverified final book
+  (every one of the 251 checkpoints still matched). The publisher sent end
+  of session only three times, 1 ms apart; it now repeats it once per
+  heartbeat interval while it lingers for re-requests, so a receiver that
+  missed the close learns where the session ends and re-requests the tail. The other three full-speed runs ended with
+  a verified book. Test:
+  `RecoveryLimits.LostCloseOfTheDayIsRecoveredFromTheRepeatedEnd` (and its
+  twin without the repeat, which stops exactly as the EC2 run did).
+
+The bare-metal runs used the current code (the book's prefetch lookahead and
+huge pages); the VM's socket and AF_XDP rows are older, which moves the
+book's share by well under a microsecond. AF_XDP across two hosts ran in
+native-mode XDP with copy mode (ENA refused zero-copy), the MTU lowered to
+3498 and one queue. The hosts were not in a cluster placement group.
+
+![Version 2 wire-to-book latency on bare metal, one host and two hosts](docs/v2_latency_metal.png)
 
 **The full Nasdaq day over the network** (M4, loopback, two lines, 2 M
 msgs/s, [log](results/v2/c2_full_day_loopback_m4.txt)): all 268,744,780

@@ -55,6 +55,23 @@ void Publisher::send_heartbeats(uint64_t seq, clk::time_point now) {
     }
 }
 
+void Publisher::send_end(int l) {
+    if (fd_[l] < 0 || loss_.dead(packet_, l)) return;
+    if (ends_[l]++ < cfg_.loss.drop_ends) {
+        ++st_.ends_dropped;
+        last_send_[l] = clk::now();  // as if sent: the repeat schedule is the same
+        return;
+    }
+    if (send_packet(l, end_seq_, kEndOfSession, Span{})) ++st_.ends;
+}
+
+void Publisher::repeat_end_of_session() {
+    if (!finished()) return;
+    const auto now = clk::now();
+    for (int l = 0; l < 2; ++l)
+        if (now - last_send_[l] >= cfg_.heartbeat) send_end(l);
+}
+
 // Wait for a packet's scheduled time. Long waits sleep (and send heartbeats
 // on schedule); the last stretch spins so the send time is accurate.
 void Publisher::wait_until(clk::time_point t, uint64_t seq) {
@@ -144,9 +161,9 @@ PublisherStats Publisher::run() {
     st_.seconds = std::chrono::duration<double>(clk::now() - t0).count();
 
     // End of session: the sequence of the next message that would follow.
+    end_seq_ = seq;
     for (int i = 0; i < cfg_.end_packets; ++i) {
-        for (int l = 0; l < 2; ++l)
-            if (fd_[l] >= 0 && !loss_.dead(packet_, l)) send_packet(l, seq, kEndOfSession, Span{});
+        for (int l = 0; l < 2; ++l) send_end(l);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     finished_.store(true, std::memory_order_release);
