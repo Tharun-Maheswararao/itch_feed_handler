@@ -744,7 +744,7 @@ TEST(RecoveryLimits, LostCloseOfTheDayIsRecoveredFromTheRepeatedEnd) {
 TEST(RecoveryLimits, WithoutTheRepeatALostCloseIsNeverNoticed) {
     const auto o = run(lost_close());
     EXPECT_FALSE(o.rep.complete);
-    EXPECT_EQ(o.rep.stop_reason, "idle before end of session");
+    EXPECT_STREQ(o.rep.stop_reason, "idle before end of session");
     EXPECT_FALSE(o.rep.passed());
 }
 
