@@ -333,6 +333,14 @@ TEST(Sessions, OneSessionByDefault) {
 // book) starts in its place. Its first packet is far past sequence 1, so it
 // takes a snapshot, continues from there and verifies every checkpoint after
 // it and the final book.
+//
+// The publisher holds at the restart point while one receiver gives way to
+// the other, and again after the replacement's first packet until the
+// snapshot has been served. Left running, a stall of a few hundred ms
+// anywhere (stopping the first receiver, the replay behind the snapshot)
+// let the day run on: the replacement started after the end of session, or
+// fell more than the snapshot threshold behind and took a second snapshot
+// that already held the close.
 TEST(Sessions, RestartMidDayFromASnapshot) {
     const auto& f = feed();
     uint16_t port[2];
@@ -368,6 +376,15 @@ TEST(Sessions, RestartMidDayFromASnapshot) {
     };
     const uint64_t total = f.gold.final.book_msgs;  // book messages; the stream has a few more
 
+    // Waits for a condition the test needs before its next step; on timeout
+    // the step goes ahead and the checks below report what went wrong.
+    auto wait_for = [](auto done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!done() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return done();
+    };
+
     // The first receiver, stopped once the publisher is 40% of the way in.
     std::atomic<bool> stop{false}, ready1{false};
     net::ReceiverConfig c1 = config();
@@ -375,19 +392,31 @@ TEST(Sessions, RestartMidDayFromASnapshot) {
     net::ReceiverReport first;
     std::thread t1([&] { first = net::run_receiver(*rx1, c1, &stop); });
     while (!ready1.load(std::memory_order_acquire)) std::this_thread::yield();
+    p.pause_at(total * 2 / 5);
     mold::PublisherStats ps;
     std::thread pub([&] { ps = p.run(); });
-    while (p.next_seq() < total * 2 / 5) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_TRUE(wait_for([&] { return p.paused(); }));
+    const uint64_t cut = p.next_seq();  // the first message the first receiver never saw
     stop = true;
     t1.join();
     rx1.reset();  // the process is gone: its sockets close
 
-    // The replacement, on the same ports.
+    // The replacement, on the same ports. One packet, starting at `cut`,
+    // shows it the gap; the rest of the day follows once the snapshot that
+    // fills it has been served.
     net::UdpRxConfig u;
     for (int l = 0; l < 2; ++l) u.line[l] = "127.0.0.1:" + std::to_string(port[l]);
     net::UdpRx rx2(u);
+    std::atomic<bool> ready2{false};
     net::ReceiverConfig c2 = config();
-    const auto second = net::run_receiver(rx2, c2);
+    c2.ready = &ready2;
+    net::ReceiverReport second;
+    std::thread t2([&] { second = net::run_receiver(rx2, c2); });
+    while (!ready2.load(std::memory_order_acquire)) std::this_thread::yield();
+    p.pause_at(cut + 1);
+    EXPECT_TRUE(wait_for([&] { return snaps.stats().served > 0; }));
+    p.pause_at(0);
+    t2.join();
     pub.join();
     rts.stop();
     snaps.stop();
@@ -397,6 +426,9 @@ TEST(Sessions, RestartMidDayFromASnapshot) {
     EXPECT_GT(first.messages, 0u);
     expect_verified(second);
     EXPECT_EQ(second.snapshots_loaded, 1u);
+    EXPECT_EQ(snaps.stats().served, 1u);
+    EXPECT_EQ(snaps.stats().last_seq, cut - 1);  // the book just before the restart point
+    EXPECT_EQ(second.messages, ps.messages - (cut - 1));  // and every message from there on
     EXPECT_GT(second.checkpoints_skipped, 0u);
     EXPECT_GT(second.checkpoints_matched, 0u);
     EXPECT_EQ(second.day_events, "C");  // it joined after the open

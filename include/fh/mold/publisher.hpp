@@ -86,6 +86,13 @@ public:
     uint64_t next_seq() const { return next_seq_.load(std::memory_order_acquire); }
     bool finished() const { return finished_.load(std::memory_order_acquire); }
 
+    // Tests: hold before the first packet that starts at or past `seq`, until
+    // pause_at() moves the mark past it (0: no pause). A paused line sends
+    // heartbeats as an idle one would, and pacing resumes where it stopped
+    // rather than catching up in a burst.
+    void pause_at(uint64_t seq) { pause_at_.store(seq, std::memory_order_release); }
+    bool paused() const { return paused_.load(std::memory_order_acquire); }
+
     const std::vector<LogEntry>& log() const { return log_; }
     const PublisherConfig& config() const { return cfg_; }
 
@@ -116,6 +123,8 @@ private:
     std::atomic<uint64_t> next_seq_{1};
     std::atomic<bool> stop_{false};
     std::atomic<bool> finished_{false};
+    std::atomic<uint64_t> pause_at_{0};
+    std::atomic<bool> paused_{false};
 };
 
 }  // namespace fh::mold

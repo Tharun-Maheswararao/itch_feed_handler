@@ -89,7 +89,7 @@ void Publisher::wait_until(clk::time_point t, uint64_t seq) {
 
 PublisherStats Publisher::run() {
     st_ = PublisherStats{};
-    const auto t0 = clk::now();
+    auto t0 = clk::now();  // moves forward by the time spent paused
     last_send_[0] = last_send_[1] = t0;
     const uint8_t* p = data_;
     uint64_t seq = 1;
@@ -103,6 +103,20 @@ PublisherStats Publisher::run() {
     while (p < end_ && !stop_.load(std::memory_order_relaxed)) {
         const Span sp = take(p, end_, cfg_.payload);
         if (sp.count == 0) break;  // truncated tail
+
+        if (const uint64_t mark = pause_at_.load(std::memory_order_acquire); mark != 0 && seq >= mark) {
+            const auto held_from = clk::now();
+            paused_.store(true, std::memory_order_release);
+            for (;;) {
+                const uint64_t m = pause_at_.load(std::memory_order_acquire);
+                if (m == 0 || seq < m || stop_.load(std::memory_order_relaxed)) break;
+                send_heartbeats(seq, clk::now());
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+            paused_.store(false, std::memory_order_release);
+            t0 += clk::now() - held_from;
+            if (stop_.load(std::memory_order_relaxed)) break;
+        }
 
         // Schedule by the first message in the packet.
         if (cfg_.rate > 0) {
