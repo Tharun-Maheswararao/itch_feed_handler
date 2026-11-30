@@ -466,6 +466,7 @@ Setup steps go in `docs/AWS_BENCHMARK.md` as they are added.
 | Nov 18–19 ✅ | C2 | kernel receiver, arbitration; clean runs on one host ([log](../results/v2/c2_full_day_loopback_m4.txt)) and across two AWS hosts ([summary](../results/v2/net2/c7i.2xlarge/SUMMARY.md)), 251 of 251 checkpoints |
 | Nov 18 ✅ | C3 | full recovery test matrix passing in CI (10 rows × 3 seeds, [test_net](../tests/test_net.cpp)), including snapshot resync and late join |
 | Nov 18–19 ✅ | C4 | AF_XDP and DPDK (functional) behind the same receive interface, verified in CI; one-host EC2 table ([summary](../results/v2/net/c7i.2xlarge/SUMMARY.md)): AF_XDP 5.12 / 14.08 µs p50 / p99 against 6.78 / 16.13 µs for kernel sockets, book verified under loss; two hosts ([summary](../results/v2/net2/c7i.2xlarge/SUMMARY.md)): AF_XDP 11.52 / 33.79 µs against 15.62 / 39.94 µs, book verified under loss |
+| Nov 28–30 ✅ | hardening, bare metal | the four §15 hardening items (live counters, sessions, no exceptions after warmup, record and replay); DPDK on EC2 (two `c7i.2xlarge`, [summary](../results/v2/net2-dpdk/c7i.2xlarge/SUMMARY.md)): 4.03 / 12.03 µs p50 / p99; bare metal (`c7i.metal-24xl`): AF_XDP 3.46 / 7.81 µs on one host ([summary](../results/v2/net/c7i.metal-24xl/SUMMARY.md)) and 3.65 / 8.45 µs across two ([summary](../results/v2/net2/c7i.metal-24xl/SUMMARY.md)), against 4.99 / 9.73 µs for kernel sockets; the bare-metal full-speed run found a lost-close bug in the publisher, fixed ([DESIGN §17.3](DESIGN.md#173-recovery-c3)) |
 | early January | polish | README, résumé bullet, interview drill |
 
 If finals squeeze C3: cut DPDK, never cut recovery testing.
@@ -477,7 +478,7 @@ If finals squeeze C3: cut DPDK, never cut recovery testing.
 |---|---|---|
 | three load levels: original pace, 10× pace, full speed | a fixed rate (2 M msgs/s, about the opening burst) and full speed | the day at original pace takes 16 hours; a fixed rate is also what every Version 1 latency figure uses |
 | DPDK on EC2 with a second ENI bound to `vfio-pci` | DPDK verified in CI through DPDK's `af_packet` device; on EC2, workflow `mode=net2-dpdk` attaches a second interface (created by the start job, since the runner action cannot) and binds it: two hosts, p50 4.03 µs, p99 12.03 µs, book verified under loss ([summary](../results/v2/net2-dpdk/c7i.2xlarge/SUMMARY.md)) | the three-day time box covered the receive path; the second interface came later, after the role was allowed to create one |
-| two hosts in a cluster placement group | two instances in the same subnet (`net2` mode) | the runner action has no placement-group input; latency between them is reported as measured |
+| two hosts in a cluster placement group | two instances in the same subnet (`net2` mode), on `c7i.2xlarge` and on bare-metal `c7i.metal-24xl` | the runner action has no placement-group input; latency between them is reported as measured. On bare metal the second host adds only 0–0.2 µs at p50 anyway |
 | GLIMPSE-like snapshot | the same, plus the book-message count and chained level digest at the snapshot point | lets every golden checkpoint after a snapshot be checked in full, not only the final book |
 | hardware receive stamps where available | `--hw-timestamps` asks for them; every result names its source | EC2's ENA has no hardware stamping, so EC2 rows are software or poll stamps, labelled |
 
